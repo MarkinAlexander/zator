@@ -45,6 +45,25 @@ z2r_media_ask_video() {
     done
 }
 
+# Качество ВИДЕОпотока для медиапроверок (audio не трогаем): low/mid/high.
+# mid — прежнее поведение селектора (наименьший формат, при наличии >=8МБ).
+# stdout: low|mid|high (пусто = mid), рендер в stderr; EOF/0/Enter — mid.
+# Вызывается только там, где уже спросили видео (z2r_media_ask_video).
+z2r_media_ask_quality() {
+    local answer
+    while :; do
+        printf 'Качество видеопотока для проверок: 1 - низкое (быстрее), 2 - среднее, 3 - высокое (Enter - среднее, 0 - отмена): ' >&2
+        IFS= read -r answer || return 0
+        case "$answer" in
+            1|низкое|low) printf 'low\n'; return 0 ;;
+            2|среднее|mid|'') printf 'mid\n'; return 0 ;;
+            3|высокое|high) printf 'high\n'; return 0 ;;
+            0) return 0 ;;
+        esac
+        echo 'Неверный ввод: 1, 2, 3 или Enter.' >&2
+    done
+}
+
 z2r_media_ua() {
     printf '%s' 'com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)'
 }
@@ -162,7 +181,9 @@ z2r_media_api() {
 
 # Один jq разбирает player; после выбора парсер больше не нужен для media GET.
 _z2r_media_select_jq() {
-    jq -r '
+    # $2 — качество видео (low|mid|high); mid = прежняя логика выбора.
+    local quality="${2:-mid}"
+    jq -r --arg q "$quality" '
         def choose($kind):
             [.streamingData.adaptiveFormats[]? |
                 select(.url? | strings | startswith("https://")) |
@@ -171,19 +192,32 @@ _z2r_media_select_jq() {
                 select((try (.contentLength | tonumber) catch 0) >= 4096)] |
             sort_by(.bitrate) |
             ([.[] | select(.contentLength|tonumber >= (if $kind=="video" then 8388608 else 1048576 end))] + .) | .[0];
-        . as $r | choose("audio") as $a | choose("video") as $v |
+        # low — минимальный битрейт; high — максимальный; mid — choose().
+        def chooseq($kind; $q):
+            [.streamingData.adaptiveFormats[]? |
+                select(.url? | strings | startswith("https://")) |
+                select(.mimeType? | strings | startswith($kind + "/")) |
+                select((.drmFamilies // [] | length) == 0) |
+                select((try (.contentLength | tonumber) catch 0) >= 4096)] |
+            (if $q == "low" then (sort_by(.bitrate) | .[0])
+             elif $q == "high" then (sort_by(.bitrate) | .[-1])
+             else (([.[] | select(.contentLength|tonumber >= (if $kind=="video" then 8388608 else 1048576 end))] + .) | sort_by(.bitrate) | .[0])
+             end);
+        . as $r | choose("audio") as $a | chooseq("video"; $q) as $v |
         (if $r.playabilityStatus.status=="OK" then "OK"
          elif ($r.playabilityStatus.reason // "" | ascii_downcase | contains("po token") or contains("potoken")) then "po_token_required"
          elif $r.playabilityStatus.status=="LOGIN_REQUIRED" then "auth_required" else "video_unavailable" end),
         ($r.videoDetails.videoId // ""),
         ([$r.streamingData.adaptiveFormats[]? | select(.signatureCipher != null or .cipher != null)] | length > 0),
         ($a.url // ""), ($a.itag // ""), ($a.mimeType // "" | split(";")[0]), ($a.contentLength // ""),
-        ($v.url // ""), ($v.itag // ""), ($v.mimeType // "" | split(";")[0]), ($v.contentLength // "")
+        ($v.url // ""), ($v.itag // ""), ($v.mimeType // "" | split(";")[0]), ($v.contentLength // ""),
+        ($v.bitrate // 0)
     ' "$1" 2>/dev/null
 }
 
 _z2r_media_select_jsonfilter() {
-    local file="$1" dir="$2" state actual="" reason cipher=false indices index base
+    # $3 — качество видео (low|mid|high); mid = прежняя логика выбора.
+    local file="$1" dir="$2" quality="${3:-mid}" state actual="" reason cipher=false indices index base
     local url itag mime length rate drm_type drm extra has_extra kind large
     local au="" ai="" am="" al="" ar=0 ap=0 vu="" vi="" vm="" vl="" vr=0 vp=0
     state=$(jsonfilter -q -i "$file" -e '@.playabilityStatus.status') || {
@@ -232,6 +266,14 @@ _z2r_media_select_jsonfilter() {
                 if [ -z "$au" ] || [ "$large" -gt "$ap" ] || { [ "$large" = "$ap" ] && [ "$rate" -lt "$ar" ]; }; then
                     au=$url; ai=$itag; am=$mime; al=$length; ar=$rate; ap=$large
                 fi
+            elif [ "$quality" = high ]; then
+                if [ -z "$vu" ] || [ "$rate" -gt "$vr" ]; then
+                    vu=$url; vi=$itag; vm=$mime; vl=$length; vr=$rate; vp=$large
+                fi
+            elif [ "$quality" = low ]; then
+                if [ -z "$vu" ] || [ "$rate" -lt "$vr" ]; then
+                    vu=$url; vi=$itag; vm=$mime; vl=$length; vr=$rate; vp=$large
+                fi
             elif [ -z "$vu" ] || [ "$large" -gt "$vp" ] || { [ "$large" = "$vp" ] && [ "$rate" -lt "$vr" ]; }; then
                 vu=$url; vi=$itag; vm=$mime; vl=$length; vr=$rate; vp=$large
             fi
@@ -241,7 +283,7 @@ _z2r_media_select_jsonfilter() {
             case "$reason" in *string*|*int*|*double*|*array*|*object*|*boolean*) cipher=true ;; esac
         fi
     fi
-    printf '%s\n' "$state" "$actual" "$cipher" "$au" "$ai" "$am" "$al" "$vu" "$vi" "$vm" "$vl"
+    printf '%s\n' "$state" "$actual" "$cipher" "$au" "$ai" "$am" "$al" "$vu" "$vi" "$vm" "$vl" "$vr"
 }
 
 # Проверенные скаляры, не shell-код: params читаются через read, URL — только curl -K.
@@ -271,19 +313,24 @@ _z2r_media_cache_stream() {
 
 # Разбор отдельно от сети позволяет прогнать обе реализации на одних фикстурах.
 z2r_media_select() {
-    local file="$1" id="$2" cpn="$3" dir="$4" parser="${5:-}" state actual cipher au ai am al vu vi vm vl ah ae vh ve expires metadata rc
+    # Качество видео: низ/середина/высокое (env Z2R_MEDIA_QUALITY, дефолт mid —
+    # прежнее поведение). Влияет только на выбор видеопотока, audio как был.
+    local file="$1" id="$2" cpn="$3" dir="$4" parser="${5:-}" quality="${6:-${Z2R_MEDIA_QUALITY:-mid}}"
+    local state actual cipher au ai am al vu vi vm vl vr ah ae vh ve expires metadata rc
+    case "$quality" in low|mid|high) ;; *) quality=mid ;; esac
     rm -f "$dir/audio.params" "$dir/video.params" "$dir/audio.curl" "$dir/video.curl" "$dir/expires" "$dir/media.json" "$dir/meta.json"
     [ -n "$parser" ] || parser=$(z2r_media_parser) || { z2r_media_status parser_missing "$dir"; return 1; }
     case "$id$cpn" in *[!a-zA-Z0-9_-]*) z2r_media_status invalid_video_id "$dir"; return 1 ;; esac
     [ "${#id}" = 11 ] && [ "${#cpn}" = 16 ] || { z2r_media_status invalid_video_id "$dir"; return 1; }
     case "$parser" in
-        jq) _z2r_media_select_jq "$file" > "$dir/selection" ;;
-        jsonfilter) _z2r_media_select_jsonfilter "$file" "$dir" > "$dir/selection" ;;
+        jq) _z2r_media_select_jq "$file" "$quality" > "$dir/selection" ;;
+        jsonfilter) _z2r_media_select_jsonfilter "$file" "$dir" "$quality" > "$dir/selection" ;;
         *) z2r_media_status parser_missing "$dir"; return 1 ;;
     esac || { z2r_media_status invalid_json "$dir"; return 1; }
     { IFS= read -r state; IFS= read -r actual; IFS= read -r cipher
       IFS= read -r au; IFS= read -r ai; IFS= read -r am; IFS= read -r al
       IFS= read -r vu; IFS= read -r vi; IFS= read -r vm; IFS= read -r vl
+      IFS= read -r vr
     } < "$dir/selection" || { z2r_media_status invalid_json "$dir"; return 1; }
     [ "$state" = OK ] || { z2r_media_status "$state" "$dir"; return 1; }
     [ "$actual" = "$id" ] || { z2r_media_status video_id_mismatch "$dir"; return 1; }
@@ -303,9 +350,10 @@ z2r_media_select() {
     expires=$ae; [ "$ve" -ge "$expires" ] || expires=$ve
     printf '%s\n' "$expires" > "$dir/expires"
     z2r_media_fresh "$dir" || { z2r_media_status expired "$dir"; return 1; }
-    printf '{"video_id":"%s","audio_itag":%s,"video_itag":%s,"mime_type":{"audio":"%s","video":"%s"},"cdn_hostname":{"audio":"%s","video":"%s"},"audio_length":%s,"video_length":%s,"audio_expires_at":%s,"video_expires_at":%s,"expires_at":%s,"resolver_status":"ready"}\n' \
-        "$id" "$ai" "$vi" "$am" "$vm" "$ah" "$vh" "$al" "$vl" "$ae" "$ve" "$expires" > "$dir/meta.json" || return 1
+    printf '{"video_id":"%s","audio_itag":%s,"video_itag":%s,"video_quality":"%s","video_bitrate":%s,"mime_type":{"audio":"%s","video":"%s"},"cdn_hostname":{"audio":"%s","video":"%s"},"audio_length":%s,"video_length":%s,"audio_expires_at":%s,"video_expires_at":%s,"expires_at":%s,"resolver_status":"ready"}\n' \
+        "$id" "$ai" "$vi" "$quality" "${vr:-0}" "$am" "$vm" "$ah" "$vh" "$al" "$vl" "$ae" "$ve" "$expires" > "$dir/meta.json" || return 1
     IFS= read -r metadata < "$dir/meta.json"
+    printf '%s %s %s\n' "$quality" "$vi" "${vr:-0}" > "$dir/quality" || return 1
     printf '{"audio_url":"%s&cpn=%s","video_url":"%s&cpn=%s",%s\n' "$au" "$cpn" "$vu" "$cpn" "${metadata#\{}" > "$dir/media.json" || return 1
     rm -f "$dir/selection" "$dir/format.fields"
     z2r_media_status ready "$dir"
@@ -482,6 +530,15 @@ z2r_media_prepare() {
             IFS='|' read -r length mime host expire < "$Z2R_MEDIA_DIR/$kind.params" || return 1
             printf 'Googlevideo %s: %s\n' "$kind" "$host" >&2
         done
+        if [ -s "$Z2R_MEDIA_DIR/quality" ]; then
+            IFS=' ' read -r _q _itag _rate < "$Z2R_MEDIA_DIR/quality" || _q=""
+            case "$_q" in
+                low)  _q="низкое" ;;
+                mid)  _q="среднее" ;;
+                high) _q="высокое" ;;
+            esac
+            printf 'Видеопоток для проверок: качество %s (itag %s, %s бит/с)\n' "${_q:-среднее}" "${_itag:-?}" "${_rate:-0}" >&2
+        fi
     else
         echo "Googlevideo: Media UNKNOWN ($status). Плюшевый TLS/CDN-тест; медиазагрузка не подтверждена, победитель профиля 2 автоматически не применяется." >&2
     fi

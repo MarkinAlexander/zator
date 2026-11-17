@@ -1284,6 +1284,8 @@ check_googlevideo_access() {
    local Z2R_MEDIA_VIDEO_ID="${1:-${Z2R_MEDIA_VIDEO_ID:-}}"
    if [ "$#" = 0 ] && type z2r_media_ask_video >/dev/null 2>&1; then
       Z2R_MEDIA_VIDEO_ID=$(z2r_media_ask_video) || { echo 'Медиапроверка отменена.'; return 0; }
+      Z2R_MEDIA_QUALITY="$(z2r_media_ask_quality)" || Z2R_MEDIA_QUALITY=""
+      export Z2R_MEDIA_QUALITY
    fi
    # DNS-гейт: живой резолв — тишина, мусор — громко. Хост кластера и
    # CDN-хост медиапроверки живут в одной зоне — одного гейта достаточно;

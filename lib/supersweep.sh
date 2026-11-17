@@ -2025,6 +2025,8 @@ supersweep_menu() {
 
     if type z2r_media_ask_video >/dev/null 2>&1; then
         Z2R_MEDIA_VIDEO_ID=$(z2r_media_ask_video) || { echo 'Отмена.'; return 0; }
+        Z2R_MEDIA_QUALITY="$(z2r_media_ask_quality)" || Z2R_MEDIA_QUALITY=""
+        export Z2R_MEDIA_QUALITY
     fi
     domains="$(supersweep_ask_domains)" || { echo "Отмена."; return 0; }
     domains="$(supersweep_ask_own_domains "$domains")"

@@ -110,10 +110,14 @@ orch_profile_try() {
     local Z2R_MEDIA_VIDEO_ID="${Z2R_MEDIA_VIDEO_ID:-}"
     if [ "$profile" = 2 ] && type z2r_media_ask_video >/dev/null 2>&1; then
         Z2R_MEDIA_VIDEO_ID=$(z2r_media_ask_video) || { echo 'Отмена.'; return 0; }
+        Z2R_MEDIA_QUALITY="$(z2r_media_ask_quality)" || Z2R_MEDIA_QUALITY=""
+        export Z2R_MEDIA_QUALITY
     fi
     # Профиль 5: для ручной QUIC-проверки видео спрашиваем так же, как у 2.
     if [ "$profile" = 5 ] && [ "$quic_ok" = 1 ] && type z2r_media_ask_video >/dev/null 2>&1; then
         Z2R_MEDIA_VIDEO_ID=$(z2r_media_ask_video) || { echo 'Отмена.'; return 0; }
+        Z2R_MEDIA_QUALITY="$(z2r_media_ask_quality)" || Z2R_MEDIA_QUALITY=""
+        export Z2R_MEDIA_QUALITY
     fi
 
     if [ "$profile" = 2 ] && type z2r_media_prepare >/dev/null 2>&1; then
@@ -267,6 +271,8 @@ orch_run_auto_sweep() {
     local Z2R_MEDIA_VIDEO_ID="${Z2R_MEDIA_VIDEO_ID:-}"
     if [ "$kind" = profile ] && [ "$key" = 2 ] && type z2r_media_ask_video >/dev/null 2>&1; then
         Z2R_MEDIA_VIDEO_ID=$(z2r_media_ask_video) || { echo 'Отмена.'; return 0; }
+        Z2R_MEDIA_QUALITY="$(z2r_media_ask_quality)" || Z2R_MEDIA_QUALITY=""
+        export Z2R_MEDIA_QUALITY
     fi
     read -re -p "Режим: 1 - до первого успеха, 2 - полный прогон (Enter - 2, 0 - отмена): " mode
     if [ "$mode" = "0" ]; then

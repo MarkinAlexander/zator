@@ -24,26 +24,26 @@ supersweep_background_start() { test "$Z2R_MEDIA_VIDEO_ID" = "$expected_video"; 
 supersweep_run() { test "$Z2R_MEDIA_VIDEO_ID" = "$expected_video"; printf 'foreground\n' >> "$TMP/actions"; }
 for letter in b B в В б Б; do
     : > "$TMP/actions"
-    printf '\n%s\n' "$letter" > "$TMP/input"
+    printf '\n\n%s\n' "$letter" > "$TMP/input"
     supersweep_menu < "$TMP/input" > "$TMP/output" 2>&1
     grep -qx background "$TMP/actions" || { printf 'FAIL: background input %s\n' "$letter" >&2; exit 1; }
     ! grep -qx foreground "$TMP/actions"
 done
 : > "$TMP/actions"
-printf '\nневерно\n?\nВ\n' > "$TMP/input"
+printf '\n\nневерно\n?\nВ\n' > "$TMP/input"
 supersweep_menu < "$TMP/input" > "$TMP/output" 2>&1
 [ "$(grep -cx gate "$TMP/actions")" = 1 ]
 grep -qx background "$TMP/actions"
 ! grep -qx foreground "$TMP/actions"
 grep -q 'Не удалось распознать ввод' "$TMP/output"
 : > "$TMP/actions"
-printf '\nошибка\n\n' > "$TMP/input"
+printf '\n\nошибка\n\n' > "$TMP/input"
 supersweep_menu < "$TMP/input" > "$TMP/output" 2>&1
 grep -qx foreground "$TMP/actions"
 ! grep -qx background "$TMP/actions"
 for input in '0' 'ошибка\n0' 'ошибка'; do
     : > "$TMP/actions"
-    printf '\n%b\n' "$input" > "$TMP/input"
+    printf '\n\n%b\n' "$input" > "$TMP/input"
     supersweep_menu < "$TMP/input" > "$TMP/output" 2>&1
     [ ! -s "$TMP/actions" ]
 done
@@ -52,7 +52,7 @@ supersweep_menu < "$TMP/input" > "$TMP/output" 2>&1
 [ ! -s "$TMP/actions" ]
 expected_video=M7lc1UVf-VE
 : > "$TMP/actions"
-printf 'https://www.youtube.com/watch?v=M7lc1UVf-VE&feature=shared\nB\n' > "$TMP/input"
+printf 'https://www.youtube.com/watch?v=M7lc1UVf-VE&feature=shared\n\nB\n' > "$TMP/input"
 supersweep_menu < "$TMP/input" > "$TMP/output" 2>&1
 grep -qx background "$TMP/actions"
 printf 'supersweep menu input smoke ok\n'
