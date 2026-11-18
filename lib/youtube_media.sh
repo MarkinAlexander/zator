@@ -727,13 +727,13 @@ z2r_media_probe() (
                 if [ "$rc" = 0 ] && [ "$headers" = valid ] && [ "$bytes" = "$count" ]; then
                     state=OK; reason=media_range
                 elif [ "$headers" = valid ]; then
-                    case "$rc" in 0|18|28|56) state=FAIL; reason=incomplete_transfer ;; esac
+                    case "$rc" in 0|18|23|28|56) state=FAIL; reason=incomplete_transfer ;; esac
                 fi ;;
             000)
                 reason=network_error
                 [ "$rc" != 6 ] || reason=dns_error
                 # Передача может сломаться до HTTP; DNS/возможности curl не оценивают стратегию.
-                case "$rc" in 7|18|28|35|52|55|56) state=FAIL ;; esac ;;
+                case "$rc" in 7|18|23|28|35|52|55|56) state=FAIL ;; esac ;;
         esac
         printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$state" "$reason" "$rc" "${code:-000}" "${bytes:-0}" "${tcp:-0}" "${tls:-0}" "${ttfb:-0}" "${total:-0}" "${speed:-0}"
         return 0

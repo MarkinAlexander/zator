@@ -297,12 +297,12 @@ z2r_quic_probe() (
                 elif [ "$ver" != "3" ]; then
                     reason=not_h3
                 elif [ "$range_valid" = valid ]; then
-                    case "$rc" in 0|18|28|56) state=FAIL; reason=incomplete_transfer ;; esac
+                    case "$rc" in 0|18|23|28|56) state=FAIL; reason=incomplete_transfer ;; esac
                 fi ;;
             000)
                 reason=network_error
                 [ "$rc" != 6 ] || reason=dns_error
-                case "$rc" in 7|18|28|35|52|55|56) state=FAIL ;; esac ;;
+                case "$rc" in 7|18|23|28|35|52|55|56) state=FAIL ;; esac ;;
         esac
         printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
             "$state" "$reason" "$rc" "${ver:-0}" "${code:-000}" "${bytes:-0}" \
