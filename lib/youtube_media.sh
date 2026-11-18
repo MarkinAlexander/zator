@@ -555,7 +555,7 @@ z2r_media_check_manual() (
 # проходит, а verify-ступень локализует порог среза).
 z2r_media_check() {
     local strategy="${1:-}" item kind count middle row state reason
-    local rc code bytes tcp tls ttfb total speed
+    local rc code bytes tcp tls ttfb total speed plan_n plan_i
     if [ "${Z2R_MEDIA_READY:-0}" != 1 ]; then
         printf 'UNKNOWN|resolver_unavailable|0|000|0|0|0|0|0|0\n'; return 0
     fi
@@ -568,7 +568,10 @@ z2r_media_check() {
     else
         printf 'UNKNOWN|no_stream|0|000|0|0|0|0|0|0\n'; return 0
     fi
+    plan_n=$#
+    plan_i=0
     for item in "$@"; do
+        plan_i=$((plan_i + 1))
         kind=${item%%:*}; item=${item#*:}; count=${item%%:*}; middle=${item#*:}
         row=$(z2r_media_probe "$Z2R_MEDIA_DIR" "$kind" "$count" "$middle" "${Z2R_SUPERSWEEP_ISOLATED:-0}") || row='UNKNOWN|probe_error|0|000|0|0|0|0|0|0'
         if [ -n "${Z2R_SUPERSWEEP_DIR:-}" ]; then
@@ -579,6 +582,15 @@ $row
 EOF
         [ "$state" = OK ] || break
     done
+    # Срез именно ПОСЛЕДНЕЙ (verify) ступени при начавшихся байтах: базовые
+    # куски прошли, транспорт жив — канальный лимит размера одного ответа,
+    # а не мёртвая стратегия. Жёлтый, не красный (перебор получает warn и
+    # может выбрать лучшую по скорости; красный — network_error и срез
+    # базовых ступеней).
+    if [ "$plan_i" = "$plan_n" ] && [ "$state" = FAIL ] \
+       && [ "$reason" = incomplete_transfer ] && [ "${bytes:-0}" -gt 0 ]; then
+        row="WARN|verify_cut|$rc|$code|$bytes|$tcp|$tls|$ttfb|$total|$speed"
+    fi
     printf '%s\n' "$row"
 }
 
@@ -646,9 +658,10 @@ EOF
         [ "$reason" != cancelled ] || break
     done
     r13=${r13:-$r12}; s13=${s13:-UNKNOWN}; v13=${v13:-56|000|HTTP/1.1|0|}
-    case "$pref:$s12:$s13" in
-        12:OK:*|13:*:OK|any:OK:*|any:*:OK|both:OK:OK) token=ok; label=OK ;;
-        12:UNKNOWN:*|13:*:UNKNOWN|*:UNKNOWN:*|*:*:UNKNOWN) token=unknown; label=UNKNOWN ;;
+        case "$pref:$s12:$s13" in
+            12:OK:*|13:*:OK|any:OK:*|any:*:OK|both:OK:OK) token=ok; label=OK ;;
+            12:WARN:*|13:*:WARN|any:WARN:*|any:*:WARN|both:WARN:WARN) token=warn; label=WARN ;;
+            12:UNKNOWN:*|13:*:UNKNOWN|*:UNKNOWN:*|*:*:UNKNOWN) token=unknown; label=UNKNOWN ;;
         *:OK:*|*:*:OK) token=warn; label=WARN ;;
         *) token=fail; label=FAIL ;;
     esac

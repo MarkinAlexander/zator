@@ -38,7 +38,8 @@ act="$(awk -v i="$idx" '{print $i}' <<<"$STAB_PLAN")"
 [ -n "$act" ] || act=ok
 echo "$range" >> "$STAB_LOG"
 dir="${config%/*}"
-IFS='|' read -r length mime _h _e < "$dir/video.params"
+params="${config##*/}"; params="${params%.curl}.params"
+IFS='|' read -r length mime _h _e < "$dir/$params"
 a="${range%-*}"; b="${range#*-}"; want=$((b - a + 1))
 out() { # code bytes total speed
   sed -e "s|%{http_code}|$1|" -e "s|%{size_download}|$2|" \
@@ -102,11 +103,30 @@ row="$(z2r_media_probe "$MD" video 524288 0 0 "" 2 1048576)"
 case "$row" in OK\|media_range\|*) ;; *) fail "4: проба с offset не OK: $row" ;; esac
 grep -q "^1048576-1572863$" "$STAB_LOG" || fail "4: диапазон не с фиксированным смещением: $(cat "$STAB_LOG")"
 
+# --- 4a. вердикт-грейдинг: срез последней (verify) ступени -> WARN|verify_cut ----
+: > "$STAB_SEQ"; : > "$STAB_LOG"
+export STAB_PLAN="ok ok cut"
+export Z2R_MEDIA_DIR="$MD" Z2R_MEDIA_READY=1 Z2R_MEDIA_AUDIO_BYTES=262144 Z2R_MEDIA_VIDEO_BYTES=524288 Z2R_MEDIA_VERIFY_BYTES=1048576
+printf '2097152|audio/mp4|rr3---sn-stab.example.googlevideo.com|4102444800
+' > "$MD/audio.params"
+printf 'url = "https://rr3---sn-stab.example.googlevideo.com/videoplayback?expire=4102444800&sig=STAB2"
+' > "$MD/audio.curl"
+row="$(z2r_media_check t1)"
+case "$row" in WARN\|verify_cut\|*) ;; *) fail "4a: verify-срез не WARN: $row" ;; esac
+# срез БАЗОВОЙ (video) ступени остаётся красным
+: > "$STAB_SEQ"; : > "$STAB_LOG"
+export STAB_PLAN="ok cut"
+row="$(z2r_media_check t2)"
+case "$row" in FAIL\|incomplete_transfer\|*) ;; *) fail "4a2: срез базовой должен остаться FAIL: $row" ;; esac
+unset Z2R_MEDIA_DIR Z2R_MEDIA_READY Z2R_MEDIA_AUDIO_BYTES Z2R_MEDIA_VIDEO_BYTES Z2R_MEDIA_VERIFY_BYTES
+
 # --- 5. статическая проводка ------------------------------------------------------
 YM="$(tr -d '\r' < "$REPO_DIR/lib/youtube_media.sh")"
 grep -q '^z2r_media_stability()' <<<"$YM" || fail "5: нет функции стабильности"
 grep -q 'z2r_media_stability "\$Z2R_MEDIA_DIR"' <<<"$YM" || fail "5: одиночная проверка не зовёт серию"
 grep -q 'Z2R_MEDIA_STABILITY_CHUNKS:-4' <<<"$YM" || fail "5: нет дефолта series chunks"
 grep -q 'offset_fix="${8:-}"' <<<"$YM" || fail "5: проба без параметра смещения"
+grep -q "WARN|verify_cut" <<<"$YM" || fail "5: нет грейдинга verify_cut"
+grep -q "12:WARN:\*|13:\*:WARN" <<<"$YM" || fail "5: WARN не смаплен в жёлтый токен"
 
 echo "media stability smoke ok"
