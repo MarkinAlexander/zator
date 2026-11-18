@@ -45,7 +45,7 @@ all_tests() {
   ls tests/*_smoke.sh | sort
 }
 
-QUICK_STATIC='blob_profile client_scope_webui flavor telemetry ui_validation uninstall webui_build media_quality'
+QUICK_STATIC='blob_profile client_scope_webui flavor telemetry ui_validation uninstall webui_build media_quality media_stability'
 QUICK_FILES='z2r.sh lib/*.sh lua/*.lua orchestra/*.lua webui/cgi-bin/*.cgi webui/cgi-bin/_lib.sh'
 
 selection=""

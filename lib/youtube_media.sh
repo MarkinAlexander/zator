@@ -543,6 +543,9 @@ z2r_media_check_manual() (
     fi
     echo 'Googlevideo: реальная загрузка аудио/видео по TCP (QUIC не проверяется).'
     z2r_media_target '' both print
+    if [ "${Z2R_MEDIA_STABILITY_CHUNKS:-4}" != "0" ]; then
+        z2r_media_stability "$Z2R_MEDIA_DIR"
+    fi
 )
 
 # Один план для всех режимов: аудио+видео+удалённый диапазон у резолвера;
@@ -577,6 +580,47 @@ EOF
         [ "$state" = OK ] || break
     done
     printf '%s\n' "$row"
+}
+
+# Серия последовательных кусков видеопотока для оценки стабильности канала:
+# K кусков по Z2R_MEDIA_VIDEO_BYTES, каждый своим TCP/TLS-соединением (без
+# пина версии), смещения 0, N, 2N... Итог одной строкой: сколько прошло,
+# скорости прошедших, какие оборвались. Вызывается только одиночной
+# проверкой (меню 01), не переборами стратегий. Z2R_MEDIA_STABILITY_CHUNKS
+# (2..8, по умолчанию 4; 0 = выключить серию).
+z2r_media_stability() {
+    local dir="$1" chunks="${2:-${Z2R_MEDIA_STABILITY_CHUNKS:-4}}"
+    local count="${Z2R_MEDIA_VIDEO_BYTES:-524288}"
+    local length mime host expire offset i row state reason rc code bytes total speed
+    local ok=0 speeds="" fails="" chunk_label
+    case "$chunks" in ''|*[!0-9]*) chunks=4 ;; esac
+    [ "$chunks" -ge 2 ] && [ "$chunks" -le 8 ] || chunks=4
+    [ -f "$dir/video.params" ] || return 0
+    IFS='|' read -r length mime host expire < "$dir/video.params" || return 0
+    [ "$count" -le $((length / 4)) ] || count=$((length / 4))
+    for i in $(seq 0 $((chunks - 1))); do
+        offset=$((i * count))
+        row="$(z2r_media_probe "$dir" video "$count" 0 0 "" 2 "$offset")"
+        IFS='|' read -r state reason rc code bytes _tcp _tls _ttfb total speed <<<"$row"
+        if [ "$state" = OK ]; then
+            ok=$((ok + 1))
+            speeds="${speeds:+$speeds, }$(awk -v n="$speed" 'BEGIN{printf "%.1f", n/1048576}')"
+        else
+            fails="${fails:+$fails, }$((i + 1)) ($(ui_bytes_human "${bytes:-0}"))"
+        fi
+    done
+    chunk_label="$(ui_bytes_human "$count")"
+    if [ "$ok" = "$chunks" ]; then
+        printf '%bСтабильность: %d/%d кусков по %s; скорости: %s МБ/с%b
+'             "${green:-}" "$ok" "$chunks" "$chunk_label" "$speeds" "${plain:-}"
+    elif [ "$ok" -gt 0 ]; then
+        printf '%bСтабильность: %d/%d кусков по %s; оборваны: %s; скорости: %s МБ/с%b
+'             "${yellow:-}" "$ok" "$chunks" "$chunk_label" "$fails" "$speeds" "${plain:-}"
+    else
+        printf '%bСтабильность: 0/%d кусков по %s — канал рвёт каждый кусок%b
+'             "${red:-}" "$chunks" "$chunk_label" "${plain:-}"
+    fi
+    return 0
 }
 
 # Старый формат TLS-метрик, но каждый успех подтверждён медиаданными, не корнем CDN.
@@ -632,6 +676,7 @@ z2r_media_probe() (
     trap - EXIT
     umask 077
     local dir="$1" kind="$2" count="$3" middle="$4" require_queue="${5:-0}"
+    local url_override="${6:-}" redirects="${7:-2}" offset_fix="${8:-}"
     local length mime host expire offset end row rc pid before after state reason headers
     local reader="" task body=/dev/null
     local code bytes tcp tls ttfb total speed location url_override="${6:-}" redirects="${7:-2}" config="$dir/$kind.curl"
@@ -642,6 +687,8 @@ z2r_media_probe() (
     # Не скачивать целиком даже короткий поток; оба диапазона ограничены четвертью.
     [ "$count" -le $((length / 4)) ] || count=$((length / 4))
     offset=0; [ "$middle" != 1 ] || offset=$((length / 2))
+    case "$offset_fix" in ''|*[!0-9]*) ;; *) offset="$offset_fix" ;; esac
+    [ "$offset" -le $((length - count)) ] || offset=$((length - count))
     end=$((offset + count - 1))
     # Один владелец FIFO/EXIT cleanup на всю цепочку перенаправлений.
     while :; do
