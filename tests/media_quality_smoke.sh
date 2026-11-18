@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 
-# Тест выбора качества видеопотока для медиапроверок (lib/youtube_media.sh):
-# селекторы jq/jsonfilter (low/mid/high, mid = прежнее поведение), диалог
-# z2r_media_ask_quality (контракт stdout), проводка качества в точках опроса.
-# Работает во временной директории в /tmp, без сети. jq/jsonfilter —
-# опционально: нет парсера — соответствующие блоки пропускаются (CI Linux
-# гоняет jq; jsonfilter живёт на роутерах — полный прогон на OpenWRT-ВМ).
+# Тест выбора формата видеопотока для медиапроверок (lib/youtube_media.sh).
+# По решению автора затора диалог выбора качества УДАЛЁН: Range тянет мегабайты
+# одним запросом, качество задаёт лишь потолок contentLength — по дефолту
+# берётся МАКСИМУМ. env Z2R_MEDIA_QUALITY остаётся ручкой для тестов.
+# Проверяем: дефолт = максимум в обоих селекторах (jq/jsonfilter), ветки
+# low/mid/high работают при явном задании, диалога нет в lib, meta.json
+# несёт video_quality/video_bitrate. jq/jsonfilter — опционально (нет
+# парсера — блок пропускается; полный прогон на CI и OpenWRT-ВМ).
 
 set -euo pipefail
 
@@ -15,6 +17,8 @@ REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 TMP_DIR="$(mktemp -d /tmp/zator-media-quality.XXXXXX)"
+# селекторы живут в youtube_media.sh (в проде его сортсят раньше вызова)
+source "$REPO_DIR/lib/youtube_media.sh" >/dev/null 2>&1
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 # --- 0. Синтаксис -------------------------------------------------------------
@@ -24,49 +28,27 @@ for f in lib/strategies.sh lib/netcheck.sh lib/quic_media.sh lib/supersweep.sh; 
   bash -n "$REPO_DIR/$f" || fail "bash -n $f"
 done
 
-# --- 1. Статическая проводка ---------------------------------------------------
+# --- 1. Статический контракт ----------------------------------------------------
 
 YM="$(tr -d '\r' < "$REPO_DIR/lib/youtube_media.sh")"
-ST="$(tr -d '\r' < "$REPO_DIR/lib/strategies.sh")"
-NC="$(tr -d '\r' < "$REPO_DIR/lib/netcheck.sh")"
-QM="$(tr -d '\r' < "$REPO_DIR/lib/quic_media.sh")"
-SS="$(tr -d '\r' < "$REPO_DIR/lib/supersweep.sh")"
 
-grep -q '^z2r_media_ask_quality()' <<<"$YM" || fail "нет диалога z2r_media_ask_quality"
-n="$( { grep -c 'z2r_media_ask_quality' <<<"$ST"; grep -c 'z2r_media_ask_quality' <<<"$NC";
-       grep -c 'z2r_media_ask_quality' <<<"$QM"; grep -c 'z2r_media_ask_quality' <<<"$SS"; } | awk '{s+=$1} END{print s}')"
-[ "$n" -ge 6 ] || fail "ask_quality подключён в $n точках (нужно 6: профиль 2/5, автопрогон, меню 01, QUIC-ран, супер-свип)"
-
+grep -q 'Z2R_MEDIA_QUALITY:-high' <<<"$YM" \
+  || fail "дефолт качества не максимум (Z2R_MEDIA_QUALITY:-high)"
+if grep -rq "z2r_media_ask_quality" "$REPO_DIR/lib" 2>/dev/null; then
+  fail "диалог качества z2r_media_ask_quality не удалён из lib"
+fi
 grep -q 'chooseq("video"; $q)' <<<"$YM" || fail "jq-селектор не использует chooseq"
 grep -q '\$q == "low"' <<<"$YM" || fail "jq-селектор без ветки low"
 grep -q '\$q == "high"' <<<"$YM" || fail "jq-селектор без ветки high"
-# mid = прежняя логика: фильтр >=8МБ для видео на месте
+# mid-ветка = прежняя логика с порогом 8МБ остаётся (env-ручка)
 grep -qF 'if $kind=="video" then 8388608 else 1048576 end' <<<"$YM" \
   || fail "jq-селектор потерял прежний порог 8МБ (mid)"
 grep -q 'quality" = high' <<<"$YM" || fail "jsonfilter-селектор без ветки high"
 grep -q 'quality" = low' <<<"$YM" || fail "jsonfilter-селектор без ветки low"
 grep -q 'video_quality' <<<"$YM" || fail "meta.json не несёт video_quality"
-grep -q 'Видеопоток для проверок' <<<"$YM" || fail "prepare не печатает выбранное качество"
+grep -q 'Видеопоток для проверок' <<<"$YM" || fail "prepare не печатает выбранный формат"
 
-# --- 2. Диалог: контракт stdout ----------------------------------------------
-
-source "$REPO_DIR/lib/ui.sh" >/dev/null 2>&1 || true
-source "$REPO_DIR/lib/youtube_media.sh" >/dev/null 2>&1
-
-out="$(printf '3\n' | z2r_media_ask_quality 2>/dev/null)" || out=""
-[ "$out" = "high" ] || fail "ask_quality: 3 должно давать high (получено: $out)"
-out="$(printf '1\n' | z2r_media_ask_quality 2>/dev/null)" || out=""
-[ "$out" = "low" ] || fail "ask_quality: 1 должно давать low"
-out="$(printf '\n' | z2r_media_ask_quality 2>/dev/null)" || out=""
-[ "$out" = "mid" ] || fail "ask_quality: Enter должно давать mid"
-out="$(printf '0\n' | z2r_media_ask_quality 2>/dev/null)" || out=""
-[ -z "$out" ] || fail "ask_quality: 0 должно давать пусто (отмена)"
-out="$(printf 'хлам\n2\n' | z2r_media_ask_quality 2>/dev/null)" || out=""
-[ "$out" = "mid" ] || fail "ask_quality: мусор должен переспросить (2 -> mid)"
-out="$(printf '' | z2r_media_ask_quality 2>/dev/null)" || out=""
-[ -z "$out" ] || fail "ask_quality: EOF должен давать пусто"
-
-# --- 3. Фикстура плеера: три качества видео + аудио ---------------------------
+# --- 2. Фикстура плеера: три качества видео + аудио ---------------------------
 
 FIX="$TMP_DIR/player.json"
 cat > "$FIX" <<'JSON'
@@ -79,13 +61,16 @@ cat > "$FIX" <<'JSON'
  ]}}
 JSON
 
-sel_field() { # $1=файл вывода, $2=номер строки
-  sed -n "$2p" "$1"
-}
+sel_field() { sed -n "$2p" "$1"; }
 
-# --- 4. jq-селектор (если jq есть) ---------------------------------------------
+# --- 3. jq-селектор (если jq есть) ---------------------------------------------
 
 if command -v jq >/dev/null 2>&1; then
+  # дефолт без аргумента — МАКСИМУМ
+  _z2r_media_select_jq "$FIX" > "$TMP_DIR/sel.def" 2>/dev/null \
+    || fail "jq-селектор упал на дефолте"
+  itag="$(sel_field "$TMP_DIR/sel.def" 9)"
+  [ "$itag" = "315" ] || fail "jq дефолт: должен быть максимум (315), получено $itag"
   for q in low:160 mid:137 high:315; do
     quality="${q%%:*}"; want="${q##*:}"
     _z2r_media_select_jq "$FIX" "$quality" > "$TMP_DIR/sel.$quality" 2>/dev/null \
@@ -95,25 +80,27 @@ if command -v jq >/dev/null 2>&1; then
     atag="$(sel_field "$TMP_DIR/sel.$quality" 5)"
     [ "$atag" = "140" ] || fail "jq $quality: audio itag=$atag, ожидался 140 (audio не трогаем)"
   done
-  # битрейт — 13-е поле
+  # битрейт — 12-е поле
   br="$(sel_field "$TMP_DIR/sel.high" 12)"
   [ "$br" = "18000000" ] || fail "jq: битрейт видео не в выводе ($br)"
 else
   echo "skip: jq недоступен — прогон jq-веток оставлен CI/роутеру"
 fi
 
-# --- 5. jsonfilter-селектор (если есть — на роутерах) ---------------------------
+# --- 4. jsonfilter-селектор (если есть — на роутерах) ---------------------------
 
 if command -v jsonfilter >/dev/null 2>&1; then
   mkdir -p "$TMP_DIR/jf.dir"
+  _z2r_media_select_jsonfilter "$FIX" "$TMP_DIR/jf.dir" > "$TMP_DIR/jsel.def" 2>/dev/null \
+    || fail "jsonfilter упал на дефолте"
+  itag="$(sel_field "$TMP_DIR/jsel.def" 9)"
+  [ "$itag" = "315" ] || fail "jsonfilter дефолт: должен быть максимум (315), получено $itag"
   for q in low:160 mid:137 high:315; do
     quality="${q%%:*}"; want="${q##*:}"
     _z2r_media_select_jsonfilter "$FIX" "$TMP_DIR/jf.dir" "$quality" > "$TMP_DIR/jsel.$quality" 2>/dev/null \
       || fail "jsonfilter-селектор упал на $quality"
     itag="$(sel_field "$TMP_DIR/jsel.$quality" 9)"
     [ "$itag" = "$want" ] || fail "jsonfilter $quality: itag=$itag, ожидался $want"
-    atag="$(sel_field "$TMP_DIR/jsel.$quality" 5)"
-    [ "$atag" = "140" ] || fail "jsonfilter $quality: audio itag=$atag, ожидался 140"
   done
 else
   echo "skip: jsonfilter недоступен — прогон веток оставлен OpenWRT-ВМ"

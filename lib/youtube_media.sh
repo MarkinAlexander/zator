@@ -45,25 +45,6 @@ z2r_media_ask_video() {
     done
 }
 
-# Качество ВИДЕОпотока для медиапроверок (audio не трогаем): low/mid/high.
-# mid — прежнее поведение селектора (наименьший формат, при наличии >=8МБ).
-# stdout: low|mid|high (пусто = mid), рендер в stderr; EOF/0/Enter — mid.
-# Вызывается только там, где уже спросили видео (z2r_media_ask_video).
-z2r_media_ask_quality() {
-    local answer
-    while :; do
-        printf 'Качество видеопотока для проверок: 1 - низкое (быстрее), 2 - среднее, 3 - высокое (Enter - среднее, 0 - отмена): ' >&2
-        IFS= read -r answer || return 0
-        case "$answer" in
-            1|низкое|low) printf 'low\n'; return 0 ;;
-            2|среднее|mid|'') printf 'mid\n'; return 0 ;;
-            3|высокое|high) printf 'high\n'; return 0 ;;
-            0) return 0 ;;
-        esac
-        echo 'Неверный ввод: 1, 2, 3 или Enter.' >&2
-    done
-}
-
 z2r_media_ua() {
     printf '%s' 'com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)'
 }
@@ -182,7 +163,7 @@ z2r_media_api() {
 # Один jq разбирает player; после выбора парсер больше не нужен для media GET.
 _z2r_media_select_jq() {
     # $2 — качество видео (low|mid|high); mid = прежняя логика выбора.
-    local quality="${2:-mid}"
+    local quality="${2:-high}"
     jq -r --arg q "$quality" '
         def choose($kind):
             [.streamingData.adaptiveFormats[]? |
@@ -217,7 +198,7 @@ _z2r_media_select_jq() {
 
 _z2r_media_select_jsonfilter() {
     # $3 — качество видео (low|mid|high); mid = прежняя логика выбора.
-    local file="$1" dir="$2" quality="${3:-mid}" state actual="" reason cipher=false indices index base
+    local file="$1" dir="$2" quality="${3:-high}" state actual="" reason cipher=false indices index base
     local url itag mime length rate drm_type drm extra has_extra kind large
     local au="" ai="" am="" al="" ar=0 ap=0 vu="" vi="" vm="" vl="" vr=0 vp=0
     state=$(jsonfilter -q -i "$file" -e '@.playabilityStatus.status') || {
@@ -313,11 +294,12 @@ _z2r_media_cache_stream() {
 
 # Разбор отдельно от сети позволяет прогнать обе реализации на одних фикстурах.
 z2r_media_select() {
-    # Качество видео: низ/середина/высокое (env Z2R_MEDIA_QUALITY, дефолт mid —
-    # прежнее поведение). Влияет только на выбор видеопотока, audio как был.
-    local file="$1" id="$2" cpn="$3" dir="$4" parser="${5:-}" quality="${6:-${Z2R_MEDIA_QUALITY:-mid}}"
+    # Качество видео: по дефолту МАКСИМУМ (просьба автора затора: Range тянет
+    # мегабайты одним запросом, качество задаёт лишь потолок contentLength,
+    # выбор бесполезен). env Z2R_MEDIA_QUALITY остаётся для тестов/спец-случаев.
+    local file="$1" id="$2" cpn="$3" dir="$4" parser="${5:-}" quality="${6:-${Z2R_MEDIA_QUALITY:-high}}"
     local state actual cipher au ai am al vu vi vm vl vr ah ae vh ve expires metadata rc
-    case "$quality" in low|mid|high) ;; *) quality=mid ;; esac
+    case "$quality" in low|mid|high) ;; *) quality=high ;; esac
     rm -f "$dir/audio.params" "$dir/video.params" "$dir/audio.curl" "$dir/video.curl" "$dir/expires" "$dir/media.json" "$dir/meta.json"
     [ -n "$parser" ] || parser=$(z2r_media_parser) || { z2r_media_status parser_missing "$dir"; return 1; }
     case "$id$cpn" in *[!a-zA-Z0-9_-]*) z2r_media_status invalid_video_id "$dir"; return 1 ;; esac
@@ -531,13 +513,8 @@ z2r_media_prepare() {
             printf 'Googlevideo %s: %s\n' "$kind" "$host" >&2
         done
         if [ -s "$Z2R_MEDIA_DIR/quality" ]; then
-            IFS=' ' read -r _q _itag _rate < "$Z2R_MEDIA_DIR/quality" || _q=""
-            case "$_q" in
-                low)  _q="низкое" ;;
-                mid)  _q="среднее" ;;
-                high) _q="высокое" ;;
-            esac
-            printf 'Видеопоток для проверок: качество %s (itag %s, %s)\n' "${_q:-среднее}" "${_itag:-?}" "$(ui_bitrate_human "${_rate:-0}")" >&2
+            IFS=' ' read -r _q _itag _rate < "$Z2R_MEDIA_DIR/quality" || _itag=""
+            printf 'Видеопоток для проверок: itag %s, %s\n' "${_itag:-?}" "$(ui_bitrate_human "${_rate:-0}")" >&2
         fi
     else
         echo "Googlevideo: Media UNKNOWN ($status). Плюшевый TLS/CDN-тест; медиазагрузка не подтверждена, победитель профиля 2 автоматически не применяется." >&2

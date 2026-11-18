@@ -539,7 +539,7 @@ orch_locked_clear 5 udp
     z2r_media_prepare() { Z2R_MEDIA_DIR="$media"; Z2R_MEDIA_READY=1; return 0; }
     z2r_quic_single_round() { echo 'green|2500000|h3 5/5 (кусок 1, кусок 2, кусок 3, середина, конец): 0.5 МБ/с'; }
     orch_locked_clear 5 udp
-    out_c="$(ansi_clean "$(printf '23\nM7lc1UVf-VE\n\n1\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+    out_c="$(ansi_clean "$(printf '23\nM7lc1UVf-VE\n1\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
     printf '%s' "$out_c" | grep -q "QUIC: OK" || fail "ручной подбор: нет QUIC-вердикта: $out_c"
     printf '%s' "$out_c" | grep -q "h3 5/5" || fail "ручной подбор: вердикт без деталей круга: $out_c"
     printf '%s' "$out_c" | grep -q "Стратегия 23 сохранена для профиля 5." \
@@ -550,7 +550,7 @@ orch_locked_clear 5 udp
       && fail "ручной подбор: успешное сохранение не должно помечаться прерванным"
     # Ответ 0 на финальный вопрос — отмена: прежний лок возвращён, проверка тоже была.
     orch_locked_set 5 udp 22
-    out_c="$(ansi_clean "$(printf '23\nM7lc1UVf-VE\n\n0\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+    out_c="$(ansi_clean "$(printf '23\nM7lc1UVf-VE\n0\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
     printf '%s' "$out_c" | grep -q "QUIC: OK" || fail "ручной подбор (отмена): нет QUIC-вердикта: $out_c"
     test "$(orch_locked_get 5 udp)" = 22 \
       || fail "ручной подбор (отмена): прежний лок 22 потерян"
@@ -575,7 +575,7 @@ orch_locked_clear 5 udp
         z2r_quic_single_round() { echo 'green|2500000|h3 5/5 (кусок 1, кусок 2, кусок 3, середина, конец): 0.5 МБ/с'; }
         orch_locked_clear 5 udp
         # Оффер теперь ПЕРВЫЙ (до промпта стратегии): вход 1, стратегия, видео, сохранить.
-        out_c="$(ansi_clean "$(printf '1\n23\nM7lc1UVf-VE\n\n1\n\n' | Z2R_QUIC_ASSUME_TTY=1 orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+        out_c="$(ansi_clean "$(printf '1\n23\nM7lc1UVf-VE\n1\n\n' | Z2R_QUIC_ASSUME_TTY=1 orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
         # read -p не печатает промпт при пайпе — assert'им вход оффера и факт установки.
         printf '%s' "$out_c" | grep -q "h3-curl не найден: проверка видео" \
           || fail "ручной без curl: нет входа в предложение установки: $out_c"
@@ -597,7 +597,7 @@ orch_locked_clear 5 udp
         # Не-tty: предложение установки НЕ появляется, деградация без проверки.
         rm -f "$ZATOR_ROOT/tools/bin/curl-h3-i686"
         orch_locked_clear 5 udp
-        out_c="$(ansi_clean "$(printf '7\nM7lc1UVf-VE\n\n0\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+        out_c="$(ansi_clean "$(printf '7\nM7lc1UVf-VE\n0\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
         printf '%s' "$out_c" | grep -q "подбор без QUIC-проверки" \
           || fail "ручной без curl (не-tty): нет сообщения деградации: $out_c"
         printf '%s' "$out_c" | grep -q "h3-curl: установлен (мок)" \
@@ -617,7 +617,7 @@ orch_locked_clear 5 udp
         config_profile_max_strategy() { case "$1" in 5) echo 32 ;; *) echo 0 ;; esac; }
         z2r_quic_single_round() { echo 'green|2500000|h3 5/5 (кусок 1, кусок 2, кусок 3, середина, конец): 0.5 МБ/с'; }
         orch_locked_clear 5 udp
-        out_c="$(ansi_clean "$(printf '12\nM7lc1UVf-VE\n\n1\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+        out_c="$(ansi_clean "$(printf '12\nM7lc1UVf-VE\n1\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
         printf '%s' "$out_c" | grep -q "Стратегия 12 сохранена для профиля 5." \
           || fail "set -e: ручной путь с SETTLE=0 упал: $out_c"
         # 7i-3: сбой записи лока на восстановлении — вызывающий жив.

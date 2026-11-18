@@ -1026,8 +1026,6 @@ z2r_quic_media_run() {
     fi
     if [ -z "$video" ] && type z2r_media_ask_video >/dev/null 2>&1; then
         video=$(z2r_media_ask_video) || { echo 'Отмена.'; return 0; }
-        Z2R_MEDIA_QUALITY="$(z2r_media_ask_quality)" || Z2R_MEDIA_QUALITY=""
-        export Z2R_MEDIA_QUALITY
     fi
     [ -n "$video" ] || video="${Z2R_MEDIA_DEFAULT_VIDEO_ID:-BPk1uJ4txPc}"
     rounds="$(_z2r_quic_ask_rounds)" || { echo 'Отмена.'; return 0; }
