@@ -546,7 +546,10 @@ z2r_media_check_manual() (
 )
 
 # Один план для всех режимов: аудио+видео+удалённый диапазон у резолвера;
-# у прямой ссылки — начало и середина её единственного потока.
+# у прямой ссылки — начало и середину её единственного потока. Ступеньки
+# 256К/512К/1М (жилое наблюдение 18.11: каналы/анти-бот режут Range-ответы
+# ровно на 512К — прежние 1М/2М падали целиком; теперь первый видео-кусок
+# проходит, а verify-ступень локализует порог среза).
 z2r_media_check() {
     local strategy="${1:-}" item kind count middle row state reason
     local rc code bytes tcp tls ttfb total speed
@@ -554,11 +557,11 @@ z2r_media_check() {
         printf 'UNKNOWN|resolver_unavailable|0|000|0|0|0|0|0|0\n'; return 0
     fi
     if [ -f "$Z2R_MEDIA_DIR/audio.params" ] && [ -f "$Z2R_MEDIA_DIR/video.params" ]; then
-        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "video:${Z2R_MEDIA_VIDEO_BYTES:-1048576}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-2097152}:1"
+        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "video:${Z2R_MEDIA_VIDEO_BYTES:-524288}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-1048576}:1"
     elif [ -f "$Z2R_MEDIA_DIR/audio.params" ]; then
-        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "audio:${Z2R_MEDIA_VERIFY_BYTES:-2097152}:1"
+        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "audio:${Z2R_MEDIA_VERIFY_BYTES:-1048576}:1"
     elif [ -f "$Z2R_MEDIA_DIR/video.params" ]; then
-        set -- "video:${Z2R_MEDIA_VIDEO_BYTES:-1048576}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-2097152}:1"
+        set -- "video:${Z2R_MEDIA_VIDEO_BYTES:-524288}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-1048576}:1"
     else
         printf 'UNKNOWN|no_stream|0|000|0|0|0|0|0|0\n'; return 0
     fi
