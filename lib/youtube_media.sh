@@ -537,7 +537,7 @@ z2r_media_prepare() {
                 mid)  _q="среднее" ;;
                 high) _q="высокое" ;;
             esac
-            printf 'Видеопоток для проверок: качество %s (itag %s, %s бит/с)\n' "${_q:-среднее}" "${_itag:-?}" "${_rate:-0}" >&2
+            printf 'Видеопоток для проверок: качество %s (itag %s, %s)\n' "${_q:-среднее}" "${_itag:-?}" "$(ui_bitrate_human "${_rate:-0}")" >&2
         fi
     else
         echo "Googlevideo: Media UNKNOWN ($status). Плюшевый TLS/CDN-тест; медиазагрузка не подтверждена, победитель профиля 2 автоматически не применяется." >&2
@@ -614,7 +614,7 @@ $row
 EOF
         if [ "$output_mode" = print ]; then
             case "$state" in OK) color=${green:-} ;; FAIL) color=${red:-} ;; *) color=${yellow:-} ;; esac
-            printf '%bTLS 1.%s: %s; HTTP %s, %s байт, %s с (%s)%b\n' "$color" "${version#1}" "$state" "$code" "$bytes" "$total" "$reason" "${plain:-}"
+            printf '%bTLS 1.%s: %s; HTTP %s, %s, %s (%s)%b\n' "$color" "${version#1}" "$state" "$code" "$(ui_bytes_human "$bytes")" "$(ui_seconds_human "$total")" "$reason" "${plain:-}"
         fi
         # HTTP 206 сам по себе не означает успешную передачу.
         if [ "$state" = OK ]; then selected="0|206|HTTP/1.1|$total|"; else selected="56|000|HTTP/1.1|$total|"; fi
@@ -639,7 +639,7 @@ $selected
 EOF
     if [ "$output_mode" = print ]; then
         case "$token" in ok) color=${green:-} ;; fail) color=${red:-} ;; *) color=${yellow:-} ;; esac
-        printf '%bMedia %s: %s; %s байт за %s с%b\n' "$color" "$label" "$reason" "$bytes" "$total" "${plain:-}"
+        printf '%bMedia %s: %s; %s за %s%b\n' "$color" "$label" "$reason" "$(ui_bytes_human "$bytes")" "$(ui_seconds_human "$total")" "${plain:-}"
     else
         printf '%s\n%s\n%s\n%s\n' "$v12" "$v13" "$rc|$code|$bytes|$total" \
             "$token|Media $label: $reason; $bytes байт за $total с"
