@@ -34,6 +34,12 @@
 
 	Аргументы инстанса:
 	blob=<имя>            источник ClientHello (TLS-record блоб); default maxru
+	donor=real            донор CH = РЕАЛЬНЫЙ ClientHello текущего соединения
+	                      (desync.decrypt_data): PQ-резка при раздутом CH, свежий
+	                      random/session_id, нейтральный SNI. Сни подмены
+	                      обязателен (snis=/sni_mode=rnd/sni_pool); без него или
+	                      при любой неудаче - откат на блоб-донор. ЦЕЛЬ в фейке
+	                      никогда не сохраняется
                       ВНИМАНИЕ (живой тест 2026-11): CH из fake_default_tls роняет
                       соединение целиком (вероятно фингерпринт дефолтного
                       nfqws-фейка) - использовать реалистичные CH-блобы (maxru)
@@ -56,6 +62,12 @@ rep_min=2:rep_max=4:strategy=N
 ]]
 
 local QUIC_V2_VERSION = 0x6b3343cf
+
+-- классические группы key_share (зеркало Z2R_KEY_SHARE_CLASSIC из locked.lua):
+-- x25519, secp256r1, secp384r1, secp521r1. PQ-записи key_share (~1216Б за
+-- X25519MLKEM768) вырезаются в донор-режиме, иначе CH современного браузера
+-- (~1700Б) не влезает в одну дейтаграмму Initial.
+local KEY_SHARE_CLASSIC = { [0x001d] = true, [0x0017] = true, [0x0018] = true, [0x0019] = true }
 
 -- HKDF-Extract(HMAC-SHA256) и HKDF-Expand-Label на примитивах hash/bxor.
 -- length <= 32 везде, поэтому Expand сводится к одному блоку: T(1)=HMAC(PRK, info||0x01)
@@ -146,24 +158,87 @@ end
 -- shim для standalone-теста (без zapret-lib): tls_mod_shim сводится к C tls_mod
 local shim = tls_mod_shim or function(_, b, m, p) return tls_mod(b, m, p) end
 
--- ClientHello для CRYPTO-фрейма: tls_mod над record-блобом, затем срез
--- record-заголовка (5 байт) -> handshake-сообщение (0x01 ...)
+-- выбрать нейтральный SNI: список -> rndsni -> SNI-пул затора
+local function pick_sni(desync, snis, arg)
+	if snis and #snis > 0 then return snis[math.random(#snis)] end
+	if arg.sni_mode == "rnd" then return "rndsni" end
+	if arg.sni_pool and type(z2r_sni_pool_pick) == "function" then
+		return z2r_sni_pool_pick(desync, desync.profile_n)
+	end
+	return nil
+end
+
+-- ДОНОР=real: настоящий ClientHello ТЕКУЩЕГО соединения. Форк сам расшифровывает
+-- реальный Initial и кладёт CH (handshake-сообщение) в desync.decrypt_data.
+-- Из него: PQ-резка key_share (если CH не влезает), свежий random/session_id
+-- (TSPU, расшифровав оба Initial потока, не должен увидеть два CH с одним
+-- random и разными SNI - очевидная подделка; механика z2r_clone_rerandomize),
+-- подмена SNI на НЕЙТРАЛЬНЫЙ (цель в фейке не светится - сни подмены обязателен).
+-- Любая неудача = откат на блоб-донор (отравленный фейк хуже отсутствия).
+local function donor_real_ch(desync, sni, arg)
+	local msg = desync.decrypt_data
+	if type(msg) ~= "string" or #msg < 40 or string.byte(msg, 1) ~= 0x01 then return nil, nil end
+	if not sni then return nil, nil end -- нейтральный SNI обязателен
+	if type(tls_dissect) ~= "function" or type(tls_reconstruct) ~= "function" then return nil, nil end
+	local budget = (tonumber(arg.pad_max) or 1357) - 80
+	local rec = "\x16\x03\x01" .. bu16(#msg) .. msg
+	local ok, tdis = pcall(tls_dissect, rec)
+	local out = nil
+	if ok and type(tdis) == "table" and tdis.handshake and tdis.handshake[1]
+		and tdis.handshake[1].dis and type(tdis.handshake[1].dis.ext) == "table" then
+		if #rec > budget + 5 then
+			local ext = tdis.handshake[1].dis.ext
+			for i = 1, #ext do
+				local e = ext[i]
+				if e and e.type == 51 and e.dis and type(e.dis.list) == "table" and #e.dis.list > 1 then
+					local keep = {}
+					for _, ks in ipairs(e.dis.list) do
+						if ks.group and KEY_SHARE_CLASSIC[ks.group] then keep[#keep + 1] = ks end
+					end
+					if #keep > 0 and #keep < #e.dis.list then e.dis.list = keep end
+					break
+				end
+			end
+		end
+		local d = tdis.handshake[1].dis
+		d.random = brandom(32)
+		d.session_id = brandom(#(d.session_id or ""))
+		local ok2, out2 = pcall(tls_reconstruct, tdis)
+		if ok2 and type(out2) == "string" and #out2 > 40 then out = out2 end
+	end
+	if not out then
+		DLOG("quicrand: donor=real: разбор CH не удался, донор из блоба")
+		return nil, nil
+	end
+	if #out > budget + 5 then
+		DLOG("quicrand: donor=real: CH "..#out.."B не влезает даже после PQ-резки, донор из блоба")
+		return nil, nil
+	end
+	local mods = sni == "rndsni" and "rndsni" or ("sni=" .. tostring(sni))
+	local ok3, r3 = pcall(shim, desync, out, mods, nil)
+	if not (ok3 and type(r3) == "string" and #r3 > 40 and string.byte(r3, 6) == 0x01) then
+		DLOG("quicrand: donor=real: подмена SNI не удалась, донор из блоба")
+		return nil, nil
+	end
+	return string.sub(r3, 6), sni == "rndsni" and "real+rndsni" or ("real+" .. tostring(sni))
+end
+
+-- ClientHello для CRYPTO-фрейма: донор-режим (real) или tls_mod над record-блобом,
+-- затем срез record-заголовка (5 байт) -> handshake-сообщение (0x01 ...)
 -- возвращает msg, sni_used
 local function build_ch(desync, base, snis, arg)
+	local sni = pick_sni(desync, snis, arg)
+	if arg.donor == "real" then
+		local msg, used = donor_real_ch(desync, sni, arg)
+		if msg then return msg, used end
+		DLOG("quicrand: donor=real недоступен, донор из блоба")
+	end
 	if arg.nomod then
 		-- без tls_mod: CH как есть (для диагностики - изолирует tls_mod-фактор)
 		return string.sub(base, 6), nil
 	end
 	local mods = "rnd"
 	local sni_used = nil
-	local sni = nil
-	if snis and #snis > 0 then
-		sni = snis[math.random(#snis)]
-	elseif arg.sni_mode == "rnd" then
-		sni = "rndsni"
-	elseif arg.sni_pool and type(z2r_sni_pool_pick) == "function" then
-		sni = z2r_sni_pool_pick(desync, desync.profile_n)
-	end
 	if sni == "rndsni" then
 		mods = mods .. ",rndsni"
 		sni_used = "rndsni"
@@ -302,7 +377,7 @@ end
 -- офлайн-точка входа для самопроверки (без сетевого контекста).
 -- quicrand_test(real_datagram, blob_name, "k=v:k=v") -> datagram, info_table
 -- вызывается тестовым скриптом/из отладки: nfqws2 получает real как блоб.
-function quicrand_test(real, blob_name, argstr)
+function quicrand_test(real, blob_name, argstr, decrypt_msg)
 	local arg = {}
 	for k, v in string.gmatch(tostring(argstr or ""), "(%w+)=([^:]+)") do arg[k] = v end
 	local snis = nil
@@ -310,7 +385,7 @@ function quicrand_test(real, blob_name, argstr)
 		snis = {}
 		for token in string.gmatch(arg.snis, "[^,]+") do snis[#snis + 1] = token end
 	end
-	local fake_desync = { arg = {}, profile_n = 5 }
+	local fake_desync = { arg = {}, profile_n = 5, decrypt_data = decrypt_msg }
 	local ok, base = pcall(blob, fake_desync, blob_name or "maxru")
 	if not ok or type(base) ~= "string" or #base < 40 then
 		-- standalone-тест без zapret-lib: блобы доступны как глобалы
