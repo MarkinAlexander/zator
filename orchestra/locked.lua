@@ -846,6 +846,9 @@ local function z2r_tls_fake_cap(data, limit)
   if type(data) ~= "string" or #data <= limit then return nil end
   return z2r_clone_semantic_cut(data, limit) or z2r_tls_record_cut(data, limit)
 end
+-- глобальный алиас: кап используют и внешние lua-модули (rand-desync.lua —
+-- целофейковый режим, лимит TSPU 1200); локальная функция им недоступна
+_G.z2r_tls_fake_cap = z2r_tls_fake_cap
 
 -- Клон — точная копия random/session_id реального CH: в одном потоке ТСПУ
 -- видит два CH с одним random и разными SNI (фейк google + настоящий discord)

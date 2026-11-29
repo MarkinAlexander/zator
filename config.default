@@ -1,4 +1,4 @@
-# Last modified: 2026-11-29 15:06:33 UTC
+# Last modified: 2026-11-29 17:07:08 UTC
 # this file is included from init scripts
 # change values here
 
@@ -193,12 +193,14 @@ NFQWS2_OPT="
 # 45-49: ЭКСПЕРИМЕНТ (ветка exp/rand-tls-quic): рандомизированные стратегии на
 # rand-desync.lua. На каждое соединение заново случайны: SNI (список/rnd),
 # РЕАЛЬНЫЙ TLS-padding (расширение 21), число повторов, вариант фулинга,
-# позиции сплита. Инварианты TSPU (идентичность повторов и т.д.) — в шапке
-# lua/rand-desync.lua. Не переносить в релиз без живой обкатки.
---lua-desync=randfake:blob=fake_default_tls:snis=www.google.com,google.com,vk.ru,mail.ru,ozon.ru:pad_min=64:pad_max=560:rep_min=2:rep_max=5:strategy=45
---lua-desync=randfake:blob=fake_default_tls:snis=www.google.com,google.com,vk.ru,mail.ru,ozon.ru:pad_min=64:pad_max=560:rep_min=2:rep_max=5:split_rand:split_min=1:split_max=3:strategy=46
---lua-desync=randfake:blob=fake_default_tls:sni_mode=rnd:pad_min=32:pad_max=512:rep_min=1:rep_max=3:strategy=47
---lua-desync=randfake:blob=fake_default_tls:snis=www.google.com,google.com,vk.ru:pad_min=32:pad_max=400:rep_min=2:rep_max=4:split_fixed:strategy=48
+# позиции сплита. Донор ОБЯЗАН быть maxru: fake_default_tls (680Б) + паддинг
+# до 560 давал фейки >1200Б — TSPU режет их вместе с потоком (инвариант 03.10).
+# Инварианты TSPU (идентичность повторов и т.д.) — в шапке lua/rand-desync.lua.
+# Не переносить в релиз без живой обкатки.
+--lua-desync=randfake:blob=maxru:snis=www.google.com,google.com,vk.ru,mail.ru,ozon.ru:pad_min=64:pad_max=560:rep_min=2:rep_max=5:strategy=45
+--lua-desync=randfake:blob=maxru:snis=www.google.com,google.com,vk.ru,mail.ru,ozon.ru:pad_min=64:pad_max=560:rep_min=2:rep_max=5:split_rand:split_min=1:split_max=3:strategy=46
+--lua-desync=randfake:blob=maxru:sni_mode=rnd:pad_min=32:pad_max=512:rep_min=1:rep_max=3:strategy=47
+--lua-desync=randfake:blob=maxru:snis=www.google.com,google.com,vk.ru:pad_min=32:pad_max=400:rep_min=2:rep_max=4:split_fixed:strategy=48
 --lua-desync=fakemultisplit:fake_blob=fake_default_tls:tls_mod=rnd,padencap:pos=1,midsld:tcp_md5:repeats=1:strategy=49
 #Z2R_CUSTOM_TPL_BEGIN
 #Z2R_CUSTOM_TPL_END
