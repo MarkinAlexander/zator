@@ -1,4 +1,4 @@
-# Last modified: 2026-11-28 13:43:34 UTC
+# Last modified: 2026-11-29 13:57:03 UTC
 # this file is included from init scripts
 # change values here
 
@@ -113,6 +113,7 @@ NFQWS2_OPT="
 --lua-init=@/opt/zator/lua/dns-clone.lua
 --lua-init=@/opt/zator/lua/wssize-ramp.lua
 --lua-init=@/opt/zator/lua/rand-desync.lua
+--lua-init=@/opt/zator/lua/rand-quic.lua
 --blob=maxru:@/opt/zator/files/fake/tls_clienthello_max_ru.bin
 # per-profile blob slots: Lua (blob_override.tsv) подставляет z2r_prof_N вместо
 # blob=maxru|fake_default_tls (TLS-профили) или именованных QUIC/UDP-блобов
@@ -346,6 +347,17 @@ ${Z2R_WSSIZE_RAMP_SKIP} --filter-l3=ipv4 --filter-tcp=443 --filter-mark=${Z2R_WS
 --lua-desync=fake:blob=0x00:repeats=10:out_range=-d3:strategy=30
 --lua-desync=fake:blob=stun_fake:ip_autottl=0,3-20:ip6_autottl=0,3-20:repeats=4:out_range=-d10:strategy=31
 --lua-desync=fake:blob=discord_fake:ipfrag:ipfrag_pos_udp=8:ipfrag_disorder:repeats=8:out_range=-d5:strategy=32
+# 33-37: ЭКСПЕРИМЕНТ (ветка exp/rand-tls-quic): QUIC Initial, генерируемый на лету
+# (rand-quic.lua): на каждое соединение новый DCID/ключи HKDF/CH/размер/номер пакета.
+# Требует fork-сборку с Lua-криптой (hash/aes_gcm/bcryptorandom); на старых сборках
+# модуль самопроверяется и пассивен. Живой тест 2026-11: CH-источник ОБЯЗАН быть
+# реалистичным блобом (maxru) — CH из fake_default_tls роняет соединение целиком.
+# Не переносить в релиз без живой обкатки.
+--lua-desync=quicrand:blob=maxru:snis=www.google.com,google.com,vk.ru:rep_min=1:rep_max=3:strategy=33
+--lua-desync=quicrand:blob=maxru:sni_mode=rnd:dcid_min=8:dcid_max=20:rep_min=2:rep_max=4:strategy=34
+--lua-desync=quicrand:blob=maxru:sni_mode=rnd:dcid_min=8:dcid_max=12:rep_min=1:rep_max=2:ipfrag:ipfrag_pos_udp=8:strategy=35
+--lua-desync=udplen:increment=10:min=20:strategy=36 --lua-desync=quicrand:blob=maxru:sni_mode=rnd:rep_min=1:rep_max=2:strategy=36
+--lua-desync=quicrand:blob=maxru:snis=www.google.com,google.com,vk.ru:rep_min=6:rep_max=11:out_range=-d5:strategy=37
 #Z2R_CUSTOM_P5_BEGIN
 #Z2R_CUSTOM_P5_END
 
