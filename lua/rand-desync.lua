@@ -313,3 +313,147 @@ function randfake(ctx, desync)
 		return desync.arg.nodrop and VERDICT_PASS or VERDICT_DROP
 	end
 end
+
+--[[
+	hostshuffler: хост CH режется на случайные куски 1..N байт и уходит в
+	СЛУЧАЙНОЙ перестановке (Fisher-Yates на соединение), вперемешку с
+	фейк-фрагментами. Перед всем — фейк-хост той же длины из шаблона host=
+	(наивный DPI, читающий поток подряд, видит невинный хост первым).
+
+	Состав посылки (в порядке):
+	1) до-хостовая часть CH — чистой (tcp_ts_up допустим);
+	2) фейк-хост genhost(len, host=) на seq-позиции хоста, md5-фулинг
+	   (сервер отбрасывает по подписи, TSPU видит валидный сегмент);
+	3) СЛУЧАЙНАЯ ПЕРЕСТАНОВКА: реальные куски хоста (чистые, seq-корректные)
+	   + фейк-фрагменты (зеркалят seq/len случайного куска, байты из
+	   фейк-хоста по кругу, md5);
+	4) после-хостовая часть — чистой; оригинал дропается.
+
+	Инварианты TSPU (живая обкатка rand-desync, соблюдать):
+	- реальные байты каждого куска уходят РОВНО ОДИН РАЗ, куски не
+	  перекрываются; фейк-фрагменты зеркалят (seq,len) реального куска с
+	  другими байтами — конфликт (seq,len) с md5 TSPU терпит (как в зеркале
+	  randfake), badsum на кусках нестабилен (~20% таймаутов, 2026-11) —
+	  только опцией fake_fool=badsum для других сетей;
+	- перестановка фиксируется на соединение (replay_first), повторов кусков
+	  нет.
+
+	Аргументы:
+	host=шаблон           шаблон фейк-хоста (default www.google.com; генхост
+	                      берёт хвост той же длины: x.com -> "e.com")
+	chunk_min=N           мин. кусок реального хоста (default 1)
+	chunk_max=M           макс. кусок (default 4; для коротких хостов сам
+	                      сжимается до длины: x.com=5Б -> куски 1..4)
+	frag_min=N frag_max=M сколько фейк-фрагментов подмешать (default 2..4)
+	fake_fool=badsum      фулинг фейков badsum вместо md5 (только для сетей
+	                      без нормализации чексумм)
+	rep_min=N rep_max=M   случайные повторы фейк-хоста (default 1..1)
+	tcp_ts_up             перестановка TS-опции на реальных частях
+	nodrop                не дропать оригинальный пакет
+
+	Пример:
+	--lua-desync=hostshuffler:host=www.google.com:chunk_min=1:chunk_max=4:strategy=N
+]]
+
+function hostshuffler(ctx, desync)
+	if not desync.dis.tcp then
+		if not desync.dis.icmp then instance_cutoff_shim(ctx, desync) end
+		return
+	end
+	direction_cutoff_opposite(ctx, desync)
+	if desync.l7payload ~= "tls_client_hello" then return end
+	if not direction_check(desync) or not payload_check(desync) then return end
+	if not replay_first(desync) then
+		DLOG("hostshuffler: not acting on further replay pieces")
+		return
+	end
+
+	local real = desync.reasm_data or desync.dis.payload
+	if not real or #real < 20 then return end
+
+	local pos = resolve_range(real, desync.l7payload, "host,endhost-1", true)
+	if not pos then
+		DLOG("hostshuffler: host range not resolved")
+		return
+	end
+
+	local hpos1, hpos2 = pos[1], pos[2]
+	local host_len = hpos2 - hpos1 + 1
+	local before = string.sub(real, 1, hpos1 - 1)
+	local hostdata = string.sub(real, hpos1, hpos2)
+	local after = string.sub(real, hpos2 + 1)
+
+	local opts_orig = { rawsend = rawsend_opts_base(desync), reconstruct = {}, ipfrag = {}, ipid = desync.arg, fooling = { tcp_ts_up = desync.arg.tcp_ts_up } }
+	local opts_fake = { rawsend = rawsend_opts_base(desync), reconstruct = {}, ipfrag = {}, ipid = desync.arg, fooling = { tcp_md5 = "" } }
+	if desync.arg.fake_fool == "badsum" then
+		opts_fake.fooling = {}
+		opts_fake.reconstruct = { badsum = true }
+	end
+
+	-- 1. до-хостовая часть чистой
+	if #before > 0 and not rawsend_payload_segmented(desync, before, 0, opts_orig) then
+		return VERDICT_PASS
+	end
+
+	-- 2. фейк-хост той же длины, случайные повторы
+	local fakehost = genhost(host_len, desync.arg.host or "www.google.com")
+	local rmin = tonumber(desync.arg.rep_min) or 1
+	local rmax = tonumber(desync.arg.rep_max) or rmin
+	if rmax < rmin then rmax = rmin end
+	for r = 1, rnd_int(rmin, rmax) do
+		if not rawsend_payload_segmented(desync, fakehost, hpos1 - 1, opts_fake) then
+			return VERDICT_PASS
+		end
+	end
+
+	-- 3. реальный хост -> случайные куски 1..chunk_max (короткие хосты сами сжимаются)
+	local cmin = tonumber(desync.arg.chunk_min) or 1
+	local cmax = tonumber(desync.arg.chunk_max) or 4
+	if cmax > host_len then cmax = host_len end
+	if cmax < cmin then cmax = cmin end
+	local chunks, off = {}, 0
+	while off < host_len do
+		local n = rnd_int(cmin, cmax)
+		if off + n > host_len then n = host_len - off end
+		chunks[#chunks + 1] = { seq = hpos1 - 1 + off, data = string.sub(hostdata, off + 1, off + n) }
+		off = off + n
+	end
+
+	-- 4. фейк-фрагменты: зеркалят (seq,len) случайного реального куска,
+	--    байты — из фейк-хоста по кругу (наивная рекомбинация видит google-подобный мусор)
+	local fmin = tonumber(desync.arg.frag_min) or 2
+	local fmax = tonumber(desync.arg.frag_max) or 4
+	if fmax < fmin then fmax = fmin end
+	local nfrags = rnd_int(fmin, fmax)
+	local fbytes = fakehost
+	while #fbytes < host_len do fbytes = fbytes .. fakehost end
+	for i = 1, nfrags do
+		local rc = chunks[math.random(#chunks)]
+		local flen = #rc.data
+		local fstart = math.random(1, math.max(1, #fbytes - flen + 1))
+		chunks[#chunks + 1] = { seq = rc.seq, data = string.sub(fbytes, fstart, fstart + flen - 1), fake = true }
+	end
+
+	-- 5. случайная перестановка всего микса (Fisher-Yates), отправка
+	for i = #chunks, 2, -1 do
+		local j = math.random(i)
+		chunks[i], chunks[j] = chunks[j], chunks[i]
+	end
+	for i = 1, #chunks do
+		local c = chunks[i]
+		if b_debug then
+			DLOG("hostshuffler: " .. (c.fake and "FAKE " or "real ") .. #c.data .. "B @seq+" .. c.seq)
+		end
+		if not rawsend_payload_segmented(desync, c.data, c.seq, c.fake and opts_fake or opts_orig) then
+			return VERDICT_PASS
+		end
+	end
+
+	-- 6. после-хостовая часть чистой
+	if #after > 0 and not rawsend_payload_segmented(desync, after, hpos2, opts_orig) then
+		return VERDICT_PASS
+	end
+
+	replay_drop_set(desync)
+	return desync.arg.nodrop and VERDICT_PASS or VERDICT_DROP
+end
