@@ -34,7 +34,13 @@ export Z2R_BLOB_FAKE_DIR="$ROOT/files/fake"
 export CUSTOM_STRATS_FILE="$ORCH_DIR/custom_strategies.tsv"
 
 mkdir -p "$ORCH_DIR" "$ROOT/files/fake"
-tr -d '\r' < "$REPO_DIR/config.default" | sed -e "s#/opt/zapret2#$ROOT#g" > "$CFG"
+# экспериментальные zator-примитивы ветки (randfake/quicrand/hostshuffler и
+# подопытный fakemultisplit-49) убираем из моков: смоук писан под штатную
+# нумерацию блоков (P5 max=32, tpl max=44), а в ветке базовая линия сдвинута
+_smoke_strip_experimental() {
+	sed -E '/--lua-desync=(randfake|quicrand|hostshuffler):/d; /fakemultisplit:fake_blob=fake_default_tls:tls_mod=rnd,padencap.*strategy=49/d'
+}
+tr -d '\r' < "$REPO_DIR/config.default" | sed -e "s#/opt/zapret2#$ROOT#g" | _smoke_strip_experimental > "$CFG"
 printf 'WGFAKE' > "$ROOT/files/fake/wg_initial_fake_2.bin"
 
 # shellcheck source=/dev/null
@@ -287,7 +293,7 @@ grep -qxF -- '--lua-desync=multidisorder:pos=1,sniext+1,host+1,midsld-2,midsld,m
 
 # чистый config.default без маркеров = живой конфиг до обновления затора
 tr -d '\r' < "$REPO_DIR/config.default" | sed -e "s#/opt/zapret2#$ROOT#g" \
-  | grep -v '^#Z2R_CUSTOM_' > "$TMP_DIR/pristine"
+  | _smoke_strip_experimental | grep -v '^#Z2R_CUSTOM_' > "$TMP_DIR/pristine"
 CFG_NOM="$TMP_DIR/config.nomarkers"
 cp -f "$TMP_DIR/pristine" "$CFG_NOM"
 CUSTOM_STRATS_FILE_BAK="$CUSTOM_STRATS_FILE"
@@ -572,7 +578,7 @@ BCEOF
 export CUSTOM_STRATS_FILE="$TMP_DIR/custom_bc.tsv"
 printf '# header\n' > "$CUSTOM_STRATS_FILE"
 CFG_BC="$TMP_DIR/config.bc"
-tr -d '\r' < "$REPO_DIR/config.default" | sed -e "s#/opt/zapret2#$ROOT#g" > "$CFG_BC"
+tr -d '\r' < "$REPO_DIR/config.default" | sed -e "s#/opt/zapret2#$ROOT#g" | _smoke_strip_experimental > "$CFG_BC"
 
 res="$(custom_strategies_import_text "$(cat "$TMP_DIR/bc.txt")" tpl)"
 printf '%s\n' "$res" | awk -F '\t' '$1=="RESULT" && $2==12 && $3==1 && $4==1 {ok=1} END {exit !ok}' \
@@ -656,6 +662,27 @@ export CUSTOM_STRATS_FILE="$ORCH_DIR/custom_strategies.tsv"
 # Живой кейс: пункты 2/3/4 считали 0 мусором («Неверный ввод»), отмена не работала.
 grep -qF '""|0|*[!0-9]*' <<<"$CUSTOM_SRC" \
   && fail "меню 14: 0 в ID-промптах должен отменять, а не ругаться «Неверный ввод»"
+
+# --- 11b. zator-примитивы randfake/quicrand/hostshuffler: импорт через п.14 ---
+custom_strategies_validate tpl 'randfake:blob=maxru:snis=www.google.com,vk.ru:pad_min=64:pad_max=560:rep_min=2:rep_max=5' \
+  || fail "validate: randfake (целофейк) должен проходить"
+custom_strategies_validate tpl 'randfake:blob=maxru:sni_mode=rnd:pad_min=32:pad_max=512:rep_min=1:rep_max=3:split_rand:split_min=1:split_max=3' \
+  || fail "validate: randfake (зеркальный split_rand) должен проходить"
+custom_strategies_validate tpl 'hostshuffler:host=www.google.com:chunk_min=1:chunk_max=4:frag_min=2:frag_max=4' \
+  || fail "validate: hostshuffler должен проходить"
+custom_strategies_validate tpl 'hostshuffler:sni_pool:chunk_min=2:chunk_max=3:fake_fool=badsum:nodrop' \
+  || fail "validate: hostshuffler с пулом/badsum/nodrop должен проходить"
+custom_strategies_validate p5 'quicrand:blob=maxru:donor=real:snis=www.google.com:dcid_min=8:dcid_max=20:scid_max=4:pn_min=1:pn_max=4:pad_min=1200:pad_max=1357:nomod' \
+  || fail "validate: quicrand (UDP) должен проходить"
+if custom_strategies_validate tpl 'quicrand:blob=maxru' 2>/dev/null; then
+  fail "validate: quicrand в TCP-блоке должен падать"
+fi
+if custom_strategies_validate p5 'randfake:blob=maxru' 2>/dev/null; then
+  fail "validate: randfake в UDP-блоке должен падать"
+fi
+if custom_strategies_validate tpl 'nosuchprim:blob=maxru' 2>/dev/null; then
+  fail "validate: неизвестный примитив должен падать"
+fi
 
 # --- 13. Все 6 пунктов подменю: 0/Enter отменяют, «Неверный ввод» только на мусор
 # Подменю гоняется целиком на поданном stdin под set -e: любой пункт, отвечающий
