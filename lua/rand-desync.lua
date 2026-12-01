@@ -341,6 +341,11 @@ end
 	Аргументы:
 	host=шаблон           шаблон фейк-хоста (default www.google.com; генхост
 	                      берёт хвост той же длины: x.com -> "e.com")
+	snis=a,b,c            случайный невинный хост из списка (на соединение)
+	sni_mode=rnd          полностью случайный хост (genhost без шаблона)
+	sni_pool              невинный хост из SNI-пула затора (sni_override/
+	                      sni_pool, п.16); ротация пула соблюдается
+	                      Приоритет: snis= > sni_mode=rnd > sni_pool > host=
 	chunk_min=N           мин. кусок реального хоста (default 1)
 	chunk_max=M           макс. кусок (default 4; для коротких хостов сам
 	                      сжимается до длины: x.com=5Б -> куски 1..4)
@@ -353,6 +358,16 @@ end
 
 	Пример:
 	--lua-desync=hostshuffler:host=www.google.com:chunk_min=1:chunk_max=4:strategy=N
+
+	КОМБО в духе zapret2 (экземпляры одного strategy=N исполняются по порядку):
+	- полный CH-фейк ПЕРЕД чехардой: штатный fake первым инстансом; в клон-
+	  режиме (mode_override) blob=maxru сам превращается в клон реального CH
+	  с невинным SNI, в classic - честный блоб:
+	  --lua-desync=fake:blob=maxru:tcp_md5:repeats=1:strategy=N
+	  --lua-desync=hostshuffler:sni_pool:chunk_min=1:chunk_max=4:strategy=N
+	- со своим набором: hostshuffler:snis=www.google.com,vk.ru,mail.ru:...
+	- со случайным: hostshuffler:sni_mode=rnd:...
+	Фулинги/повторы/ipfrag ведущего fake настраиваются штатными аргументами.
 ]]
 
 function hostshuffler(ctx, desync)
@@ -395,8 +410,19 @@ function hostshuffler(ctx, desync)
 		return VERDICT_PASS
 	end
 
-	-- 2. фейк-хост той же длины, случайные повторы
-	local fakehost = genhost(host_len, desync.arg.host or "www.google.com")
+	-- 2. источник невинного хоста: snis= > sni_mode=rnd > sni_pool > host=
+	--    (как в randfake; выбранный SNI служит ШАБЛОНОМ для genhost - берётся
+	--    хвост/достройка той же длины, что и реальный хост)
+	local tmpl = nil
+	if desync.arg.snis then
+		local arr = split_csv(desync.arg.snis)
+		tmpl = #arr > 0 and arr[math.random(#arr)] or nil
+	elseif desync.arg.sni_mode == "rnd" then
+		tmpl = nil
+	elseif desync.arg.sni_pool and type(z2r_sni_pool_pick) == "function" then
+		tmpl = z2r_sni_pool_pick(desync, desync.profile_n)
+	end
+	local fakehost = genhost(host_len, tmpl or desync.arg.host or "www.google.com")
 	local rmin = tonumber(desync.arg.rep_min) or 1
 	local rmax = tonumber(desync.arg.rep_max) or rmin
 	if rmax < rmin then rmax = rmin end
