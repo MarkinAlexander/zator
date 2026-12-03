@@ -1043,6 +1043,16 @@ function blob_override_execute(desync, verdict, instance, profile_key)
     instance.arg.fake_blob = target
     swapped = true
   end
+  -- seqovl_pattern (randstream): в клон-режиме перекрытие = клон CH с
+  -- невинным SNI (наивный DPI читает в начале потока честный CH с google);
+  -- classic не трогаем (maxru-байт как паддинг безвреден)
+  local saved_sp = instance.arg.seqovl_pattern
+  local sp_swapped = false
+  if target and clone_swap and z2r_blob_override_swap(profile_key, saved_sp) then
+    instance.arg.seqovl_pattern = target
+    sp_swapped = true
+    swapped = true
+  end
   if target and tls_mod_arg and not clone_swap then
     DLOG("blob_override: profile="..tostring(profile_key).." file-slot swap skipped, strategy carries tls_mod")
   end
@@ -1113,6 +1123,7 @@ function blob_override_execute(desync, verdict, instance, profile_key)
   if swapped or cap_arg then
     instance.arg.blob = saved_blob
     instance.arg.fake_blob = saved_fake_blob
+    if sp_swapped then instance.arg.seqovl_pattern = saved_sp end
   end
   desync[Z2R_CLONE_FIELD] = saved_clone
   desync[Z2R_CAP_FIELD] = saved_cap

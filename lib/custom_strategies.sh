@@ -465,7 +465,7 @@ custom_strategies_keys_tcp="fake_blob fallback host midhost pos seqovl seqovl_pa
 custom_strategies_keys_udp="increment min ipfrag_pos_udp donor snis sni_mode pad_min pad_max dcid_min dcid_max scid_max pn_min pn_max rep_min rep_max"
 custom_strategies_keys_both="blob repeats out_range ip_autottl ip6_autottl ip_ttl ip6_ttl ip_id payload tls_mod pattern"
 
-custom_strategies_flags_tcp="tcp_md5 tcp_nop_del ip6_destopt ip6_hopbyhop ip6_hopbyhop2 ip6_routing ip6_ah disorder_after nofake1 nofake2 nofake3 nofake4 fake_all nodrop tcp_ts_up sni_del split_rand split_fixed sni_pool shuffle allpayload"
+custom_strategies_flags_tcp="tcp_md5 tcp_nop_del ip6_destopt ip6_hopbyhop ip6_hopbyhop2 ip6_routing ip6_ah disorder_after nofake1 nofake2 nofake3 nofake4 fake_all nodrop tcp_ts_up sni_del split_rand split_fixed sni_pool shuffle allpayload nofakehost"
 custom_strategies_flags_udp="ip6_destopt ip6_hopbyhop ip6_hopbyhop2 ip6_routing ip6_ah sni_pool nomod"
 custom_strategies_flags_both="badsum ipfrag ipfrag_disorder"
 

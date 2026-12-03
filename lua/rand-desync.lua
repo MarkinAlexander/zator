@@ -413,6 +413,8 @@ function hostshuffler(ctx, desync)
 	-- 2. источник невинного хоста: snis= > sni_mode=rnd > sni_pool > host=
 	--    (как в randfake; выбранный SNI служит ШАБЛОНОМ для genhost - берётся
 	--    хвост/достройка той же длины, что и реальный хост)
+	--    nofakehost - чистый режим: БЕЗ фейк-хоста и фейк-фрагментов,
+	--    только геометрия реального потока (ноль фейков, как randstream)
 	local tmpl = nil
 	if desync.arg.snis then
 		local arr = split_csv(desync.arg.snis)
@@ -426,9 +428,11 @@ function hostshuffler(ctx, desync)
 	local rmin = tonumber(desync.arg.rep_min) or 1
 	local rmax = tonumber(desync.arg.rep_max) or rmin
 	if rmax < rmin then rmax = rmin end
-	for r = 1, rnd_int(rmin, rmax) do
-		if not rawsend_payload_segmented(desync, fakehost, hpos1 - 1, opts_fake) then
-			return VERDICT_PASS
+	if not desync.arg.nofakehost then
+		for r = 1, rnd_int(rmin, rmax) do
+			if not rawsend_payload_segmented(desync, fakehost, hpos1 - 1, opts_fake) then
+				return VERDICT_PASS
+			end
 		end
 	end
 
@@ -450,6 +454,7 @@ function hostshuffler(ctx, desync)
 	local fmin = tonumber(desync.arg.frag_min) or 2
 	local fmax = tonumber(desync.arg.frag_max) or 4
 	if fmax < fmin then fmax = fmin end
+	if desync.arg.nofakehost then fmin, fmax = 0, 0 end
 	local nfrags = rnd_int(fmin, fmax)
 	local fbytes = fakehost
 	while #fbytes < host_len do fbytes = fbytes .. fakehost end

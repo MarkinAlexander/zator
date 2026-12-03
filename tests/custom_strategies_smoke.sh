@@ -678,6 +678,7 @@ custom_strategies_validate tpl 'randstream:split_min=2:split_max=4:seqovl_min=10
   || fail "validate: randstream (seqovl-вариант) должен проходить"
 custom_strategies_validate tpl 'randstream:split_min=2:split_max=3:shuffle:allpayload:nodrop' \
   || fail "validate: randstream (shuffle-вариант) должен проходить"
+custom_strategies_validate tpl 'hostshuffler:sni_pool:nofakehost:frag_min=0:chunk_min=2:chunk_max=5'   || fail "validate: hostshuffler pure (nofakehost) должен проходить"custom_strategies_validate tpl 'randstream:seqovl_pattern=maxru:split_min=2:split_max=3:seqovl_min=100:seqovl_max=700'   || fail "validate: randstream с клон-пэддингом (seqovl_pattern=maxru) должен проходить"
 if custom_strategies_validate tpl 'quicrand:blob=maxru' 2>/dev/null; then
   fail "validate: quicrand в TCP-блоке должен падать"
 fi
