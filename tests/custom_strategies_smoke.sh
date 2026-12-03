@@ -684,6 +684,22 @@ if custom_strategies_validate tpl 'nosuchprim:blob=maxru' 2>/dev/null; then
   fail "validate: неизвестный примитив должен падать"
 fi
 
+# --- 11c. валидация маркеров pos=: nfqws1-маркеры отклоняются на импорте ----
+# Живой кейс: multisplit:pos=1,midsldoob:urp=midsld прошёл п.14 и валил
+# стратегию на проде «bad marker list» (lua.c:3389 posmarker_list_parse)
+if custom_strategies_validate tpl 'multisplit:pos=1,midsldoob:urp=midsld' 2>/dev/null; then
+  fail "validate: pos с nfqws1-маркером midsldoob должен падать"
+fi
+custom_strategies_validate tpl 'multisplit:pos=1,midsld:urp=midsld' \
+  || fail "validate: multisplit pos=1,midsld:urp=midsld должен проходить"
+custom_strategies_validate tpl 'multidisorder:pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1' \
+  || fail "validate: длинный валидный pos-список должен проходить"
+custom_strategies_validate tpl 'multisplit:pos=2,600,1200' \
+  || fail "validate: числовые pos должны проходить"
+if custom_strategies_validate tpl 'multisplit:pos=1,ошмарк' 2>/dev/null; then
+  fail "validate: pos с мусорным токеном должен падать"
+fi
+
 # --- 13. Все 6 пунктов подменю: 0/Enter отменяют, «Неверный ввод» только на мусор
 # Подменю гоняется целиком на поданном stdin под set -e: любой пункт, отвечающий
 # «Неверный ввод» на 0, или умирание по rc!=0 — провал.

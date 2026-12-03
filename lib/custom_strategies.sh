@@ -700,7 +700,15 @@ _custom_validate_kv() {
     payload)
       printf '%s' "$val" | grep -Eq '^[a-z_,0-9]+$' || { echo "Ключ payload= ждёт список l7-протоколов." >&2; return 1; } ;;
     pos)
-      printf '%s' "$val" | grep -Eq '^[0-9A-Za-z_,+-]+$' || { echo "Ключ pos= ждёт позиции (sniext+1,midsld,...)." >&2; return 1; } ;;
+      printf '%s' "$val" | grep -Eq '^[0-9A-Za-z_,+-]+$' || { echo "Ключ pos= ждёт позиции (sniext+1,midsld,...)." >&2; return 1; }
+      # каждый токен: число или маркер posmarker_names (protocol.c) со смещением.
+      # Живой кейс: nfqws1-маркер midsldoob проходил слабую проверку и валил
+      # стратегию на проде «bad marker list» (lua.c:3389 posmarker_list_parse)
+      local _tok
+      for _tok in $(printf '%s' "$val" | tr ',' ' '); do
+        printf '%s' "$_tok" | grep -Eq '^([+-]?[0-9]+|(abs|host|endhost|sld|midsld|endsld|method|extlen|sniext)([+-][0-9]+)?)$' \
+          || { echo "Ключ pos= содержит неизвестный маркер '$_tok' (валидны: abs,host,endhost,sld,midsld,endsld,method,extlen,sniext ±смещение и число ±N)." >&2; return 1; }
+      done ;;
     host|sni_first)
       printf '%s' "$val" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' || { echo "Ключ $key= ждёт домен." >&2; return 1; } ;;
   esac
