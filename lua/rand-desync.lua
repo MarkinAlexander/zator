@@ -483,3 +483,128 @@ function hostshuffler(ctx, desync)
 	replay_drop_set(desync)
 	return desync.arg.nodrop and VERDICT_PASS or VERDICT_DROP
 end
+
+--[[
+	randstream: мягкая рандомизация ГЕОМЕТРИИ реального потока в духе
+	штатных 26/30 (multisplit+seqovl), но без единого фейкового пакета и
+	со случайными параметрами на каждое соединение.
+
+	Что делает: CH режется на случайное число частей по случайным границам;
+	на 1-2 случайные части навешивается случайный seqovl (seq оттягивается
+	назад, в начало части дописываются байты паттерна - сервер их
+	отбрасывает по seq-учёту, DPI-парсер тонет в мусоре); опционально части
+	уходят в случайном порядке (wire order, seq-корректно). НОЛЬ фейков:
+	сервер получает поток байт-в-байт оригинальный - вот почему класс
+	26/30 почти не ломает сайты. Случайность убирает постоянный
+	fingerprint (статичный seqovl=666+pos=2 вендорам давно известен).
+
+	Аргументы:
+	split_min=N split_max=M  число частей (default 2..3)
+	seqovl_min=N seqovl_max=M  границы случайного seqovl (default 100..600;
+	                      seqovl_max=0 - выключить)
+	seqovl_pattern=блоб   паттерн перекрытия (default случайные байты)
+	shuffle               случайный порядок частей на проводе
+	allpayload            действовать на ВСЕ известные пейлоады (default
+	                      только tls_client_hello, как s30)
+	nodrop                не дропать оригинальный пакет
+
+	Комбо (дух zapret2): для заблокированных сайтов добавить штатный fake
+	первым инстансом - класс мягкости сохраняется, если fake один и с md5:
+	--lua-desync=fake:blob=maxru:tcp_md5:repeats=1:strategy=N
+	--lua-desync=randstream:split_min=2:split_max=4:seqovl_min=100:seqovl_max=700:shuffle:strategy=N
+]]
+
+function randstream(ctx, desync)
+	if not desync.dis.tcp then
+		if not desync.dis.icmp then instance_cutoff_shim(ctx, desync) end
+		return
+	end
+	direction_cutoff_opposite(ctx, desync)
+	if desync.l7payload ~= "tls_client_hello" and not desync.arg.allpayload then return end
+	if not direction_check(desync) or not payload_check(desync) then return end
+	if not replay_first(desync) then
+		DLOG("randstream: not acting on further replay pieces")
+		return
+	end
+
+	local real = desync.reasm_data or desync.dis.payload
+	if not real or #real < 40 then return end
+
+	-- 1. границы разрезов: ПЕРВЫЙ разрез крошечный (2..16, как pos=2 у s26) -
+	--    это позволяет seqovl-перекрытию второй части уйти ДО начала потока
+	--    (out-of-window) и отбрасываться всеми детерминированно; остальные
+	--    разрезы случайны по телу CH
+	local kmin = tonumber(desync.arg.split_min) or 2
+	local kmax = tonumber(desync.arg.split_max) or 3
+	if kmax < kmin then kmax = kmin end
+	local nparts = rnd_int(kmin, kmax)
+	local cut1 = rnd_int(2, 16)
+	local cuts = { cut1 }
+	local prev_cut = cut1
+	for _ = 2, nparts - 1 do
+		local lo = prev_cut + 80
+		local hi = #real - 40
+		if lo > hi then break end
+		local c = rnd_int(lo, hi)
+		cuts[#cuts + 1] = c
+		prev_cut = c
+	end
+
+	local parts, prev = {}, 1
+	for i = 1, #cuts + 1 do
+		local p_end = (i <= #cuts) and cuts[i] or #real
+		parts[#parts + 1] = { seq = prev - 1, data = string.sub(real, prev, p_end) }
+		prev = p_end + 1
+	end
+
+	-- 2. seqovl на ВТОРОЙ части (после крошечного первого разреза): ovl больше
+	--    cut1 -> seq уходит до начала потока (out-of-window) -> паттерн
+	--    детерминированно отбрасывается conntrack'ом и сервером, наивный DPI
+	--    видит мусор. Это механика штатной 26-й (pos=2+seqovl=666), размер
+	--    оверлея и cut1 случайны. Shuffle несовместим не из-за гонки, а потому
+	--    что перекрытие привязано ко второй части; каскадных перекрытий нет -
+	--    на RKN-трафике in-window перекрытия TSPU дропает (живой A/B: s30
+	--    200, in-window-вариант 71 - таймаут)
+	local omax = tonumber(desync.arg.seqovl_max) or 600
+	if omax > 0 and #parts >= 2 then
+		local omin = tonumber(desync.arg.seqovl_min) or 100
+		if omax < omin then omax = omin end
+		local idx = 2
+		local cut1 = cuts[1] or 0
+		local lo = math.min(omin, omax)
+		if lo < cut1 + 60 then lo = math.min(cut1 + 60, omax) end
+		local ovl = rnd_int(lo, omax)
+		local pat
+		if desync.arg.seqovl_pattern and blob_exist(desync, desync.arg.seqovl_pattern) then
+			pat = blob(desync, desync.arg.seqovl_pattern)
+		elseif blob_exist(desync, "custom") then
+			pat = blob(desync, "custom")
+		else
+			pat = bcryptorandom(math.max(1, math.min(64, ovl)))
+		end
+		parts[idx].data = pattern(pat, 1, ovl) .. parts[idx].data
+		parts[idx].seq = parts[idx].seq - ovl
+	end
+
+	-- 3. случайный порядок частей (только wire order, seq не меняется)
+	if desync.arg.shuffle then
+		for i = #parts, 2, -1 do
+			local j = math.random(i)
+			parts[i], parts[j] = parts[j], parts[i]
+		end
+	end
+
+	-- 4. отправка: чистые части, никакой фулинга (мягкость!)
+	local opts = { rawsend = rawsend_opts_base(desync), reconstruct = {}, ipfrag = {}, ipid = desync.arg, fooling = { tcp_ts_up = desync.arg.tcp_ts_up } }
+	for i = 1, #parts do
+		if b_debug then
+			DLOG("randstream: part " .. i .. "/" .. #parts .. " len=" .. #parts[i].data .. " @seq+" .. parts[i].seq)
+		end
+		if not rawsend_payload_segmented(desync, parts[i].data, parts[i].seq, opts) then
+			return VERDICT_PASS
+		end
+	end
+
+	replay_drop_set(desync)
+	return desync.arg.nodrop and VERDICT_PASS or VERDICT_DROP
+end

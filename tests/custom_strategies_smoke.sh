@@ -674,6 +674,10 @@ custom_strategies_validate tpl 'hostshuffler:sni_pool:chunk_min=2:chunk_max=3:fa
   || fail "validate: hostshuffler с пулом/badsum/nodrop должен проходить"
 custom_strategies_validate p5 'quicrand:blob=maxru:donor=real:snis=www.google.com:dcid_min=8:dcid_max=20:scid_max=4:pn_min=1:pn_max=4:pad_min=1200:pad_max=1357:nomod' \
   || fail "validate: quicrand (UDP) должен проходить"
+custom_strategies_validate tpl 'randstream:split_min=2:split_max=4:seqovl_min=100:seqovl_max=700:seqovl_pattern=custom' \
+  || fail "validate: randstream (seqovl-вариант) должен проходить"
+custom_strategies_validate tpl 'randstream:split_min=2:split_max=3:shuffle:allpayload:nodrop' \
+  || fail "validate: randstream (shuffle-вариант) должен проходить"
 if custom_strategies_validate tpl 'quicrand:blob=maxru' 2>/dev/null; then
   fail "validate: quicrand в TCP-блоке должен падать"
 fi

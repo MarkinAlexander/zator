@@ -458,14 +458,14 @@ custom_strategies_import_text() {
 # wssize/syndata/tcpseg/multidisorder_legacy и nofake2/nofake4/tls_mod/midhost
 # встречаются только в выводе блокчека; disorder_after бывает и флагом (конфиг),
 # и ключом со значением (блокчек: disorder_after=-1) — потому в обоих списках.
-custom_strategies_primitives_tcp="fake multisplit multidisorder multidisorder_legacy fakeddisorder fakedsplit fakemultisplit fakemultidisorder hostfakesplit syndata wssize tcpseg send tls_client_hello_clone oob pktmod drop http_hostcase http_domcase http_methodeol http_unixeol randfake hostshuffler"
+custom_strategies_primitives_tcp="fake multisplit multidisorder multidisorder_legacy fakeddisorder fakedsplit fakemultisplit fakemultidisorder hostfakesplit syndata wssize tcpseg send tls_client_hello_clone oob pktmod drop http_hostcase http_domcase http_methodeol http_unixeol randfake hostshuffler randstream"
 custom_strategies_primitives_udp="fake send udplen dnsclone drop quicrand"
 
-custom_strategies_keys_tcp="fake_blob fallback host midhost pos seqovl seqovl_pattern sni_first sni_snt_new tcp_seq tcp_ack tcp_ts fake_count wsize scale disorder_after urp char byte spell tcp_flags_unset tcp_flags_set snis sni_mode pad_min pad_max rep_min rep_max split_min split_max chunk_min chunk_max frag_min frag_max fake_fool"
+custom_strategies_keys_tcp="fake_blob fallback host midhost pos seqovl seqovl_pattern sni_first sni_snt_new tcp_seq tcp_ack tcp_ts fake_count wsize scale disorder_after urp char byte spell tcp_flags_unset tcp_flags_set snis sni_mode pad_min pad_max rep_min rep_max split_min split_max chunk_min chunk_max frag_min frag_max fake_fool seqovl_min seqovl_max"
 custom_strategies_keys_udp="increment min ipfrag_pos_udp donor snis sni_mode pad_min pad_max dcid_min dcid_max scid_max pn_min pn_max rep_min rep_max"
 custom_strategies_keys_both="blob repeats out_range ip_autottl ip6_autottl ip_ttl ip6_ttl ip_id payload tls_mod pattern"
 
-custom_strategies_flags_tcp="tcp_md5 tcp_nop_del ip6_destopt ip6_hopbyhop ip6_hopbyhop2 ip6_routing ip6_ah disorder_after nofake1 nofake2 nofake3 nofake4 fake_all nodrop tcp_ts_up sni_del split_rand split_fixed sni_pool"
+custom_strategies_flags_tcp="tcp_md5 tcp_nop_del ip6_destopt ip6_hopbyhop ip6_hopbyhop2 ip6_routing ip6_ah disorder_after nofake1 nofake2 nofake3 nofake4 fake_all nodrop tcp_ts_up sni_del split_rand split_fixed sni_pool shuffle allpayload"
 custom_strategies_flags_udp="ip6_destopt ip6_hopbyhop ip6_hopbyhop2 ip6_routing ip6_ah sni_pool nomod"
 custom_strategies_flags_both="badsum ipfrag ipfrag_disorder"
 
