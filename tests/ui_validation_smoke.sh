@@ -151,6 +151,25 @@ else
 fi
 unset -f sleep
 
+# --- Человекочитаемые числа ----------------------------------------------------
+eq "$(ui_num_group 2097152)" "2 097 152" "num_group: разряды пробелами"
+eq "$(ui_num_group 123)" "123" "num_group: короткое число как есть"
+eq "$(ui_num_group -1234567)" "-1 234 567" "num_group: минус сохраняется"
+eq "$(ui_num_group "")" "" "num_group: пусто -> пусто"
+eq "$(ui_bytes_human 0)" "0 байт" "bytes: 0"
+eq "$(ui_bytes_human 513)" "513 байт" "bytes: <1КБ остаются байтами"
+eq "$(ui_bytes_human 1200)" "1.2 КБ" "bytes: 1200 -> 1.2 КБ"
+eq "$(ui_bytes_human 65536)" "64 КБ" "bytes: 65536 -> 64 КБ"
+eq "$(ui_bytes_human 2097152)" "2 МБ" "bytes: 2 МБ без хвоста .0"
+eq "$(ui_bytes_human 16777216)" "16 МБ" "bytes: 16 МБ"
+eq "$(ui_seconds_human 0.8)" "0.8 с" "sec: одна десятичная до 10"
+eq "$(ui_seconds_human 6.603639)" "6.6 с" "sec: хвост обрезается"
+eq "$(ui_seconds_human 11.002298)" "11 с" "sec: целые от 10"
+eq "$(ui_seconds_human 75.2)" "1.3 мин" "sec: минуты"
+eq "$(ui_bitrate_human 900)" "900 бит/с" "rate: <1000 бит"
+eq "$(ui_bitrate_human 90534)" "90.5 кбит/с" "rate: кбит"
+eq "$(ui_bitrate_human 18120078)" "18.1 Мбит/с" "rate: Мбит"
+
 echo ""
 echo "============================="
 printf 'ui_validation smoke ok (assertions: %d)\n' "$PASS"

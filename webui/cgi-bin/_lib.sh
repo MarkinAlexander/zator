@@ -107,7 +107,9 @@ if [ "${0##*/}" = settings.cgi ] && [ "${REQUEST_METHOD:-GET}" = GET ] && [ "${Q
   exit 0
 fi
 
-find_runtime_libs orchestra_state.sh config.sh strategies.sh netcheck.sh || { echo 'Status: 500 Internal Server Error\r'; echo; echo '{"error":"missing z2r runtime libs"}'; exit 0; }
+find_runtime_libs ui.sh orchestra_state.sh config.sh strategies.sh netcheck.sh || { echo 'Status: 500 Internal Server Error\r'; echo; echo '{"error":"missing z2r runtime libs"}'; exit 0; }
+# ui.sh: человекочитаемые хелперы (ui_bytes_human и пр.) — тексты netcheck зовут их
+. "$LIB_DIR/ui.sh"
 . "$LIB_DIR/config.sh"
 . "$LIB_DIR/orchestra_state.sh"
 . "$LIB_DIR/strategies.sh"

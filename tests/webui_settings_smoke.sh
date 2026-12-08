@@ -77,7 +77,7 @@ sed "s#/opt/zator#$TMP_DIR/runtime#g; s#/opt/zapret2#$TMP_DIR/zapret2#g" \
 sed "s#/opt/zator/webui/cgi-bin/_lib.sh#$TMP_DIR/panel/cgi-bin/_lib.sh#" \
   "$REPO_DIR/webui/cgi-bin/settings.cgi" > "$TMP_DIR/panel/cgi-bin/settings.cgi"
 printf 'exit 97\n' > "$TMP_DIR/runtime/z2r_lib/config.sh"
-for file in orchestra_state strategies netcheck; do
+for file in ui orchestra_state strategies netcheck; do
   printf ':\n' > "$TMP_DIR/runtime/z2r_lib/$file.sh"
 done
 cat > "$TMP_DIR/runtime/z2r_lib/supersweep.sh" <<'REPORT'

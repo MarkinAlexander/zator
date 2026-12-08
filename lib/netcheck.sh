@@ -525,13 +525,13 @@ z2r_tls_download_parts() {
     hint="Проверьте доступность вручную. Возможно ошибка теста."
     case "$state" in
         ok)
-            fact="Данные: получено $size байт за $time с (код $code)"
+            fact="Данные: получено $(ui_bytes_human "$size") за $(ui_seconds_human "$time") (код $code)"
             if [ "$retry" = "retry" ]; then
-                fact="Данные: получено $size байт за $time с (код $code) — со второй попытки, первая оборвалась"
+                fact="Данные: получено $(ui_bytes_human "$size") за $(ui_seconds_human "$time") (код $code) — со второй попытки, первая оборвалась"
             fi
             hint=""
             ;;
-        cut) fact="Данные оборвались: получено $size байт и поток остановился." ;;
+        cut) fact="Данные оборвались: получено $(ui_num_group "$size") байт и поток остановился." ;;
         zero)
             if [ "$code" != "000" ]; then
                 fact="Данные: код $code, 0 байт — сервер не отдал тело ответа."
@@ -592,7 +592,7 @@ z2r_tls_target_verdict() {
         IFS='|' read -r dlrc dlcode dlsize dltime retry unused <<< "$dl"
         dstate="$(z2r_tls_download_state "$dlrc" "$dlcode" "$dlsize")"
         if [ "$dstate" = "cut" ]; then
-            printf 'fail|TLS работает, но поток данных срезается после %s байт - похоже на блокировку «16кб». Проверьте доступность вручную. Возможно ошибка теста.' "$dlsize"
+            printf 'fail|TLS работает, но поток данных срезается после %s байт - похоже на блокировку «16кб». Проверьте доступность вручную. Возможно ошибка теста.' "$(ui_num_group "$dlsize")"
             return
         fi
         if [ "$dstate" = "zero" ] || [ "$dstate" = "fail" ]; then
@@ -679,7 +679,7 @@ z2r_tls_short_result() {
         IFS='|' read -r dlrc dlcode dlsize dltime retry unused <<< "$dl"
         dstate="$(z2r_tls_download_state "$dlrc" "$dlcode" "$dlsize")"
         case "$dstate" in
-            cut) printf 'fail|срез после %s байт\n' "$dlsize"; return ;;
+            cut) printf 'fail|срез после %s байт\n' "$(ui_num_group "$dlsize")"; return ;;
             zero) printf 'fail|тело не приходит\n'; return ;;
             fail) printf 'fail|докачка не началась\n'; return ;;
             ok)
@@ -690,29 +690,29 @@ z2r_tls_short_result() {
                 case "$pref" in
                     both)
                         if [ "$q12" -eq 1 ] && [ "$q13" -eq 1 ]; then
-                            printf 'ok|данные %s байт за %s с\n' "$dlsize" "$dltime"
+                            printf 'ok|данные %s за %s\n' "$(ui_bytes_human "$dlsize")" "$(ui_seconds_human "$dltime")"
                         elif [ "$q12" -eq 1 ]; then
-                            printf 'warn|работает только TLS 1.2, данные %s байт за %s с\n' "$dlsize" "$dltime"
+                            printf 'warn|работает только TLS 1.2, данные %s за %s\n' "$(ui_bytes_human "$dlsize")" "$(ui_seconds_human "$dltime")"
                         else
-                            printf 'warn|работает только TLS 1.3, данные %s байт за %s с\n' "$dlsize" "$dltime"
+                            printf 'warn|работает только TLS 1.3, данные %s за %s\n' "$(ui_bytes_human "$dlsize")" "$(ui_seconds_human "$dltime")"
                         fi
                         ;;
                     12)
                         if [ "$q12" -eq 1 ]; then
-                            printf 'ok|данные %s байт за %s с\n' "$dlsize" "$dltime"
+                            printf 'ok|данные %s за %s\n' "$(ui_bytes_human "$dlsize")" "$(ui_seconds_human "$dltime")"
                         else
-                            printf 'warn|работает только TLS 1.3, данные %s байт за %s с\n' "$dlsize" "$dltime"
+                            printf 'warn|работает только TLS 1.3, данные %s за %s\n' "$(ui_bytes_human "$dlsize")" "$(ui_seconds_human "$dltime")"
                         fi
                         ;;
                     13)
                         if [ "$q13" -eq 1 ]; then
-                            printf 'ok|данные %s байт за %s с\n' "$dlsize" "$dltime"
+                            printf 'ok|данные %s за %s\n' "$(ui_bytes_human "$dlsize")" "$(ui_seconds_human "$dltime")"
                         else
-                            printf 'warn|работает только TLS 1.2, данные %s байт за %s с\n' "$dlsize" "$dltime"
+                            printf 'warn|работает только TLS 1.2, данные %s за %s\n' "$(ui_bytes_human "$dlsize")" "$(ui_seconds_human "$dltime")"
                         fi
                         ;;
                     *)
-                        printf 'ok|данные %s байт за %s с\n' "$dlsize" "$dltime"
+                        printf 'ok|данные %s за %s\n' "$(ui_bytes_human "$dlsize")" "$(ui_seconds_human "$dltime")"
                         ;;
                 esac
                 return

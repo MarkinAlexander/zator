@@ -162,7 +162,9 @@ z2r_media_api() {
 
 # Один jq разбирает player; после выбора парсер больше не нужен для media GET.
 _z2r_media_select_jq() {
-    jq -r '
+    # $2 — качество видео (low|mid|high); mid = прежняя логика выбора.
+    local quality="${2:-high}"
+    jq -r --arg q "$quality" '
         def choose($kind):
             [.streamingData.adaptiveFormats[]? |
                 select(.url? | strings | startswith("https://")) |
@@ -171,19 +173,32 @@ _z2r_media_select_jq() {
                 select((try (.contentLength | tonumber) catch 0) >= 4096)] |
             sort_by(.bitrate) |
             ([.[] | select(.contentLength|tonumber >= (if $kind=="video" then 8388608 else 1048576 end))] + .) | .[0];
-        . as $r | choose("audio") as $a | choose("video") as $v |
+        # low — минимальный битрейт; high — максимальный; mid — choose().
+        def chooseq($kind; $q):
+            [.streamingData.adaptiveFormats[]? |
+                select(.url? | strings | startswith("https://")) |
+                select(.mimeType? | strings | startswith($kind + "/")) |
+                select((.drmFamilies // [] | length) == 0) |
+                select((try (.contentLength | tonumber) catch 0) >= 4096)] |
+            (if $q == "low" then (sort_by(.bitrate) | .[0])
+             elif $q == "high" then (sort_by(.bitrate) | .[-1])
+             else (([.[] | select(.contentLength|tonumber >= (if $kind=="video" then 8388608 else 1048576 end))] + .) | sort_by(.bitrate) | .[0])
+             end);
+        . as $r | choose("audio") as $a | chooseq("video"; $q) as $v |
         (if $r.playabilityStatus.status=="OK" then "OK"
          elif ($r.playabilityStatus.reason // "" | ascii_downcase | contains("po token") or contains("potoken")) then "po_token_required"
          elif $r.playabilityStatus.status=="LOGIN_REQUIRED" then "auth_required" else "video_unavailable" end),
         ($r.videoDetails.videoId // ""),
         ([$r.streamingData.adaptiveFormats[]? | select(.signatureCipher != null or .cipher != null)] | length > 0),
         ($a.url // ""), ($a.itag // ""), ($a.mimeType // "" | split(";")[0]), ($a.contentLength // ""),
-        ($v.url // ""), ($v.itag // ""), ($v.mimeType // "" | split(";")[0]), ($v.contentLength // "")
+        ($v.url // ""), ($v.itag // ""), ($v.mimeType // "" | split(";")[0]), ($v.contentLength // ""),
+        ($v.bitrate // 0)
     ' "$1" 2>/dev/null
 }
 
 _z2r_media_select_jsonfilter() {
-    local file="$1" dir="$2" state actual="" reason cipher=false indices index base
+    # $3 — качество видео (low|mid|high); mid = прежняя логика выбора.
+    local file="$1" dir="$2" quality="${3:-high}" state actual="" reason cipher=false indices index base
     local url itag mime length rate drm_type drm extra has_extra kind large
     local au="" ai="" am="" al="" ar=0 ap=0 vu="" vi="" vm="" vl="" vr=0 vp=0
     state=$(jsonfilter -q -i "$file" -e '@.playabilityStatus.status') || {
@@ -232,6 +247,14 @@ _z2r_media_select_jsonfilter() {
                 if [ -z "$au" ] || [ "$large" -gt "$ap" ] || { [ "$large" = "$ap" ] && [ "$rate" -lt "$ar" ]; }; then
                     au=$url; ai=$itag; am=$mime; al=$length; ar=$rate; ap=$large
                 fi
+            elif [ "$quality" = high ]; then
+                if [ -z "$vu" ] || [ "$rate" -gt "$vr" ]; then
+                    vu=$url; vi=$itag; vm=$mime; vl=$length; vr=$rate; vp=$large
+                fi
+            elif [ "$quality" = low ]; then
+                if [ -z "$vu" ] || [ "$rate" -lt "$vr" ]; then
+                    vu=$url; vi=$itag; vm=$mime; vl=$length; vr=$rate; vp=$large
+                fi
             elif [ -z "$vu" ] || [ "$large" -gt "$vp" ] || { [ "$large" = "$vp" ] && [ "$rate" -lt "$vr" ]; }; then
                 vu=$url; vi=$itag; vm=$mime; vl=$length; vr=$rate; vp=$large
             fi
@@ -241,7 +264,7 @@ _z2r_media_select_jsonfilter() {
             case "$reason" in *string*|*int*|*double*|*array*|*object*|*boolean*) cipher=true ;; esac
         fi
     fi
-    printf '%s\n' "$state" "$actual" "$cipher" "$au" "$ai" "$am" "$al" "$vu" "$vi" "$vm" "$vl"
+    printf '%s\n' "$state" "$actual" "$cipher" "$au" "$ai" "$am" "$al" "$vu" "$vi" "$vm" "$vl" "$vr"
 }
 
 # Проверенные скаляры, не shell-код: params читаются через read, URL — только curl -K.
@@ -271,19 +294,25 @@ _z2r_media_cache_stream() {
 
 # Разбор отдельно от сети позволяет прогнать обе реализации на одних фикстурах.
 z2r_media_select() {
-    local file="$1" id="$2" cpn="$3" dir="$4" parser="${5:-}" state actual cipher au ai am al vu vi vm vl ah ae vh ve expires metadata rc
+    # Качество видео: по дефолту МАКСИМУМ (просьба автора затора: Range тянет
+    # мегабайты одним запросом, качество задаёт лишь потолок contentLength,
+    # выбор бесполезен). env Z2R_MEDIA_QUALITY остаётся для тестов/спец-случаев.
+    local file="$1" id="$2" cpn="$3" dir="$4" parser="${5:-}" quality="${6:-${Z2R_MEDIA_QUALITY:-high}}"
+    local state actual cipher au ai am al vu vi vm vl vr ah ae vh ve expires metadata rc
+    case "$quality" in low|mid|high) ;; *) quality=high ;; esac
     rm -f "$dir/audio.params" "$dir/video.params" "$dir/audio.curl" "$dir/video.curl" "$dir/expires" "$dir/media.json" "$dir/meta.json"
     [ -n "$parser" ] || parser=$(z2r_media_parser) || { z2r_media_status parser_missing "$dir"; return 1; }
     case "$id$cpn" in *[!a-zA-Z0-9_-]*) z2r_media_status invalid_video_id "$dir"; return 1 ;; esac
     [ "${#id}" = 11 ] && [ "${#cpn}" = 16 ] || { z2r_media_status invalid_video_id "$dir"; return 1; }
     case "$parser" in
-        jq) _z2r_media_select_jq "$file" > "$dir/selection" ;;
-        jsonfilter) _z2r_media_select_jsonfilter "$file" "$dir" > "$dir/selection" ;;
+        jq) _z2r_media_select_jq "$file" "$quality" > "$dir/selection" ;;
+        jsonfilter) _z2r_media_select_jsonfilter "$file" "$dir" "$quality" > "$dir/selection" ;;
         *) z2r_media_status parser_missing "$dir"; return 1 ;;
     esac || { z2r_media_status invalid_json "$dir"; return 1; }
     { IFS= read -r state; IFS= read -r actual; IFS= read -r cipher
       IFS= read -r au; IFS= read -r ai; IFS= read -r am; IFS= read -r al
       IFS= read -r vu; IFS= read -r vi; IFS= read -r vm; IFS= read -r vl
+      IFS= read -r vr
     } < "$dir/selection" || { z2r_media_status invalid_json "$dir"; return 1; }
     [ "$state" = OK ] || { z2r_media_status "$state" "$dir"; return 1; }
     [ "$actual" = "$id" ] || { z2r_media_status video_id_mismatch "$dir"; return 1; }
@@ -303,9 +332,10 @@ z2r_media_select() {
     expires=$ae; [ "$ve" -ge "$expires" ] || expires=$ve
     printf '%s\n' "$expires" > "$dir/expires"
     z2r_media_fresh "$dir" || { z2r_media_status expired "$dir"; return 1; }
-    printf '{"video_id":"%s","audio_itag":%s,"video_itag":%s,"mime_type":{"audio":"%s","video":"%s"},"cdn_hostname":{"audio":"%s","video":"%s"},"audio_length":%s,"video_length":%s,"audio_expires_at":%s,"video_expires_at":%s,"expires_at":%s,"resolver_status":"ready"}\n' \
-        "$id" "$ai" "$vi" "$am" "$vm" "$ah" "$vh" "$al" "$vl" "$ae" "$ve" "$expires" > "$dir/meta.json" || return 1
+    printf '{"video_id":"%s","audio_itag":%s,"video_itag":%s,"video_quality":"%s","video_bitrate":%s,"mime_type":{"audio":"%s","video":"%s"},"cdn_hostname":{"audio":"%s","video":"%s"},"audio_length":%s,"video_length":%s,"audio_expires_at":%s,"video_expires_at":%s,"expires_at":%s,"resolver_status":"ready"}\n' \
+        "$id" "$ai" "$vi" "$quality" "${vr:-0}" "$am" "$vm" "$ah" "$vh" "$al" "$vl" "$ae" "$ve" "$expires" > "$dir/meta.json" || return 1
     IFS= read -r metadata < "$dir/meta.json"
+    printf '%s %s %s\n' "$quality" "$vi" "${vr:-0}" > "$dir/quality" || return 1
     printf '{"audio_url":"%s&cpn=%s","video_url":"%s&cpn=%s",%s\n' "$au" "$cpn" "$vu" "$cpn" "${metadata#\{}" > "$dir/media.json" || return 1
     rm -f "$dir/selection" "$dir/format.fields"
     z2r_media_status ready "$dir"
@@ -482,6 +512,10 @@ z2r_media_prepare() {
             IFS='|' read -r length mime host expire < "$Z2R_MEDIA_DIR/$kind.params" || return 1
             printf 'Googlevideo %s: %s\n' "$kind" "$host" >&2
         done
+        if [ -s "$Z2R_MEDIA_DIR/quality" ]; then
+            IFS=' ' read -r _q _itag _rate < "$Z2R_MEDIA_DIR/quality" || _itag=""
+            printf 'Видеопоток для проверок: itag %s, %s\n' "${_itag:-?}" "$(ui_bitrate_human "${_rate:-0}")" >&2
+        fi
     else
         echo "Googlevideo: Media UNKNOWN ($status). Плюшевый TLS/CDN-тест; медиазагрузка не подтверждена, победитель профиля 2 автоматически не применяется." >&2
     fi
@@ -509,26 +543,35 @@ z2r_media_check_manual() (
     fi
     echo 'Googlevideo: реальная загрузка аудио/видео по TCP (QUIC не проверяется).'
     z2r_media_target '' both print
+    if [ "${Z2R_MEDIA_STABILITY_CHUNKS:-4}" != "0" ]; then
+        z2r_media_stability "$Z2R_MEDIA_DIR"
+    fi
 )
 
 # Один план для всех режимов: аудио+видео+удалённый диапазон у резолвера;
-# у прямой ссылки — начало и середина её единственного потока.
+# у прямой ссылки — начало и середину её единственного потока. Ступеньки
+# 256К/512К/1М (жилое наблюдение 18.11: каналы/анти-бот режут Range-ответы
+# ровно на 512К — прежние 1М/2М падали целиком; теперь первый видео-кусок
+# проходит, а verify-ступень локализует порог среза).
 z2r_media_check() {
     local strategy="${1:-}" item kind count middle row state reason
-    local rc code bytes tcp tls ttfb total speed
+    local rc code bytes tcp tls ttfb total speed plan_n plan_i
     if [ "${Z2R_MEDIA_READY:-0}" != 1 ]; then
         printf 'UNKNOWN|resolver_unavailable|0|000|0|0|0|0|0|0\n'; return 0
     fi
     if [ -f "$Z2R_MEDIA_DIR/audio.params" ] && [ -f "$Z2R_MEDIA_DIR/video.params" ]; then
-        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "video:${Z2R_MEDIA_VIDEO_BYTES:-1048576}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-2097152}:1"
+        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "video:${Z2R_MEDIA_VIDEO_BYTES:-524288}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-1048576}:1"
     elif [ -f "$Z2R_MEDIA_DIR/audio.params" ]; then
-        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "audio:${Z2R_MEDIA_VERIFY_BYTES:-2097152}:1"
+        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "audio:${Z2R_MEDIA_VERIFY_BYTES:-1048576}:1"
     elif [ -f "$Z2R_MEDIA_DIR/video.params" ]; then
-        set -- "video:${Z2R_MEDIA_VIDEO_BYTES:-1048576}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-2097152}:1"
+        set -- "video:${Z2R_MEDIA_VIDEO_BYTES:-524288}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-1048576}:1"
     else
         printf 'UNKNOWN|no_stream|0|000|0|0|0|0|0|0\n'; return 0
     fi
+    plan_n=$#
+    plan_i=0
     for item in "$@"; do
+        plan_i=$((plan_i + 1))
         kind=${item%%:*}; item=${item#*:}; count=${item%%:*}; middle=${item#*:}
         row=$(z2r_media_probe "$Z2R_MEDIA_DIR" "$kind" "$count" "$middle" "${Z2R_SUPERSWEEP_ISOLATED:-0}") || row='UNKNOWN|probe_error|0|000|0|0|0|0|0|0'
         if [ -n "${Z2R_SUPERSWEEP_DIR:-}" ]; then
@@ -539,6 +582,15 @@ $row
 EOF
         [ "$state" = OK ] || break
     done
+    # Срез именно ПОСЛЕДНЕЙ (verify) ступени при начавшихся байтах: базовые
+    # куски прошли, транспорт жив — канальный лимит размера одного ответа,
+    # а не мёртвая стратегия. Жёлтый, не красный (перебор получает warn и
+    # может выбрать лучшую по скорости; красный — network_error и срез
+    # базовых ступеней).
+    if [ "$plan_i" = "$plan_n" ] && [ "$state" = FAIL ] \
+       && [ "$reason" = incomplete_transfer ] && [ "${bytes:-0}" -gt 0 ]; then
+        row="WARN|verify_cut|$rc|$code|$bytes|$tcp|$tls|$ttfb|$total|$speed"
+    fi
     printf '%s\n' "$row"
 }
 
@@ -547,6 +599,46 @@ _z2r_media_fam_tag() {
         -6) printf ' (IPv6)' ;;
         *) printf '' ;;
     esac
+}
+# Серия последовательных кусков видеопотока для оценки стабильности канала:
+# K кусков по Z2R_MEDIA_VIDEO_BYTES, каждый своим TCP/TLS-соединением (без
+# пина версии), смещения 0, N, 2N... Итог одной строкой: сколько прошло,
+# скорости прошедших, какие оборвались. Вызывается только одиночной
+# проверкой (меню 01), не переборами стратегий. Z2R_MEDIA_STABILITY_CHUNKS
+# (2..8, по умолчанию 4; 0 = выключить серию).
+z2r_media_stability() {
+    local dir="$1" chunks="${2:-${Z2R_MEDIA_STABILITY_CHUNKS:-4}}"
+    local count="${Z2R_MEDIA_VIDEO_BYTES:-524288}"
+    local length mime host expire offset i row state reason rc code bytes total speed
+    local ok=0 speeds="" fails="" chunk_label
+    case "$chunks" in ''|*[!0-9]*) chunks=4 ;; esac
+    [ "$chunks" -ge 2 ] && [ "$chunks" -le 8 ] || chunks=4
+    [ -f "$dir/video.params" ] || return 0
+    IFS='|' read -r length mime host expire < "$dir/video.params" || return 0
+    [ "$count" -le $((length / 4)) ] || count=$((length / 4))
+    for i in $(seq 0 $((chunks - 1))); do
+        offset=$((i * count))
+        row="$(z2r_media_probe "$dir" video "$count" 0 0 "" 2 "$offset")"
+        IFS='|' read -r state reason rc code bytes _tcp _tls _ttfb total speed <<<"$row"
+        if [ "$state" = OK ]; then
+            ok=$((ok + 1))
+            speeds="${speeds:+$speeds, }$(awk -v n="$speed" 'BEGIN{printf "%.1f", n/1048576}')"
+        else
+            fails="${fails:+$fails, }$((i + 1)) ($(ui_bytes_human "${bytes:-0}"))"
+        fi
+    done
+    chunk_label="$(ui_bytes_human "$count")"
+    if [ "$ok" = "$chunks" ]; then
+        printf '%bСтабильность: %d/%d кусков по %s; скорости: %s МБ/с%b
+'             "${green:-}" "$ok" "$chunks" "$chunk_label" "$speeds" "${plain:-}"
+    elif [ "$ok" -gt 0 ]; then
+        printf '%bСтабильность: %d/%d кусков по %s; оборваны: %s; скорости: %s МБ/с%b
+'             "${yellow:-}" "$ok" "$chunks" "$chunk_label" "$fails" "$speeds" "${plain:-}"
+    else
+        printf '%bСтабильность: 0/%d кусков по %s — канал рвёт каждый кусок%b
+'             "${red:-}" "$chunks" "$chunk_label" "${plain:-}"
+    fi
+    return 0
 }
 
 # Старый формат TLS-метрик, но каждый успех подтверждён медиаданными, не корнем CDN.
@@ -574,7 +666,7 @@ $row
 EOF
             if [ "$output_mode" = print ]; then
                 case "$state" in OK) color=${green:-} ;; FAIL) color=${red:-} ;; *) color=${yellow:-} ;; esac
-                printf '%bTLS 1.%s%s: %s; HTTP %s, %s байт, %s с (%s)%b\n' "$color" "${version#1}" "$(_z2r_media_fam_tag)" "$state" "$code" "$bytes" "$total" "$reason" "${plain:-}"
+                printf '%bTLS 1.%s%s: %s; HTTP %s, %s, %s (%s)%b\n' "$color" "${version#1}" "$(_z2r_media_fam_tag)" "$state" "$code" "$(ui_bytes_human "$bytes")" "$(ui_seconds_human "$total")" "$reason" "${plain:-}"
             fi
             # HTTP 206 сам по себе не означает успешную передачу.
             if [ "$state" = OK ]; then selected="0|206|HTTP/1.1|$total|"; else selected="56|000|HTTP/1.1|$total|"; fi
@@ -584,6 +676,7 @@ EOF
         rA13=${rA13:-$rA12}; sA13=${sA13:-UNKNOWN}; vA13=${vA13:-56|000|HTTP/1.1|0|}
         case "$pref:$sA12:$sA13" in
             12:OK:*|13:*:OK|any:OK:*|any:*:OK|both:OK:OK) token=ok; label=OK ;;
+            12:WARN:*|13:*:WARN|any:WARN:*|any:*:WARN|both:WARN:WARN) token=warn; label=WARN ;;
             12:UNKNOWN:*|13:*:UNKNOWN|*:UNKNOWN:*|*:*:UNKNOWN) token=unknown; label=UNKNOWN ;;
             *:OK:*|*:*:OK) token=warn; label=WARN ;;
             *) token=fail; label=FAIL ;;
@@ -625,7 +718,7 @@ EOF
     done
     if [ "$output_mode" = print ]; then
         case "$token" in ok) color=${green:-} ;; fail) color=${red:-} ;; *) color=${yellow:-} ;; esac
-        printf '%bMedia %s%s: %s; %s байт за %s с%b\n' "$color" "$label" "$(_z2r_media_fam_tag)" "$reason" "$bytes" "$total" "${plain:-}"
+        printf '%bMedia %s%s: %s; %s за %s%b\n' "$color" "$label" "$(_z2r_media_fam_tag)" "$reason" "$(ui_bytes_human "$bytes")" "$(ui_seconds_human "$total")" "${plain:-}"
     else
         printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
             "$v12" "$v13" "$dl" \
@@ -641,6 +734,7 @@ z2r_media_probe() (
     trap - EXIT
     umask 077
     local dir="$1" kind="$2" count="$3" middle="$4" require_queue="${5:-0}"
+    local url_override="${6:-}" redirects="${7:-2}" offset_fix="${8:-}"
     local length mime host expire offset end row rc pid before after state reason headers
     local reader="" task body=/dev/null
     local code bytes tcp tls ttfb total speed location url_override="${6:-}" redirects="${7:-2}" config="$dir/$kind.curl"
@@ -651,6 +745,8 @@ z2r_media_probe() (
     # Не скачивать целиком даже короткий поток; оба диапазона ограничены четвертью.
     [ "$count" -le $((length / 4)) ] || count=$((length / 4))
     offset=0; [ "$middle" != 1 ] || offset=$((length / 2))
+    case "$offset_fix" in ''|*[!0-9]*) ;; *) offset="$offset_fix" ;; esac
+    [ "$offset" -le $((length - count)) ] || offset=$((length - count))
     end=$((offset + count - 1))
     # Один владелец FIFO/EXIT cleanup на всю цепочку перенаправлений.
     while :; do
@@ -739,13 +835,13 @@ z2r_media_probe() (
                 if [ "$rc" = 0 ] && [ "$headers" = valid ] && [ "$bytes" = "$count" ]; then
                     state=OK; reason=media_range
                 elif [ "$headers" = valid ]; then
-                    case "$rc" in 0|18|28|56) state=FAIL; reason=incomplete_transfer ;; esac
+                    case "$rc" in 0|18|23|28|56) state=FAIL; reason=incomplete_transfer ;; esac
                 fi ;;
             000)
                 reason=network_error
                 [ "$rc" != 6 ] || reason=dns_error
                 # Передача может сломаться до HTTP; DNS/возможности curl не оценивают стратегию.
-                case "$rc" in 7|18|28|35|52|55|56) state=FAIL ;; esac ;;
+                case "$rc" in 7|18|23|28|35|52|55|56) state=FAIL ;; esac ;;
         esac
         printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$state" "$reason" "$rc" "${code:-000}" "${bytes:-0}" "${tcp:-0}" "${tls:-0}" "${ttfb:-0}" "${total:-0}" "${speed:-0}"
         return 0

@@ -52,7 +52,7 @@ for mode in ok fail partial unknown unavailable; do
             grep -q '^Googlevideo audio: audio.googlevideo.com$' "$tmp/output"
             grep -q '^Googlevideo video: video.googlevideo.com$' "$tmp/output"
             if [ "$mode" = ok ]; then
-                test "$(cat "$tmp/probes")" = $'12 audio 262144 0\n12 video 1048576 0\n12 video 2097152 1\n13 audio 262144 0\n13 video 1048576 0\n13 video 2097152 1'
+                test "$(cat "$tmp/probes")" = $'12 audio 262144 0\n12 video 524288 0\n12 video 1048576 1\n13 audio 262144 0\n13 video 524288 0\n13 video 1048576 1'
                 grep -q 'Media OK' "$tmp/output"
             elif [ "$mode" = partial ]; then
                 test "$(wc -l < "$tmp/probes")" = 4
@@ -150,8 +150,8 @@ for scenario in cancel save fallback expired signal; do
         case "$scenario" in
             fallback) test "$(wc -l < "$tmp/legacy")" = 2; test ! -s "$tmp/probes" ;;
             signal) grep -q 'прерван' "$tmp/series.log" ;;
-            expired) test "$(wc -l < "$tmp/probes")" = 8; grep -q 'url_expired' "$tmp/series.log"; test ! -s "$tmp/legacy" ;;
-            *) test "$(wc -l < "$tmp/probes")" = 12; test ! -s "$tmp/legacy" ;;
+            expired) test "$(wc -l < "$tmp/probes")" = 16; grep -q 'url_expired' "$tmp/series.log"; test ! -s "$tmp/legacy" ;;
+            *) test "$(wc -l < "$tmp/probes")" = 20; test ! -s "$tmp/legacy" ;;
         esac
     )
 done

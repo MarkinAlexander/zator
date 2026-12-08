@@ -2,6 +2,7 @@
 set -euo pipefail
 REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO_DIR/lib/netcheck.sh"
+source "$REPO_DIR/lib/ui.sh"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/zator-netcheck-cpu.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -24,9 +25,9 @@ bad='28|000|-|-|-'
 dl='0|206|65536|1.234'
 eq "$(z2r_tls_version_parts 1.2 "$v")" 'Есть ответ по TLS 1.2 (важно для ТВ и т.п.): HTTP/2 200 за 0.612 с|' 'version parts'
 eq "$(z2r_tls_version_badge tls1.2 "$v")" 'tls1.2 OK 0.6с|ok' 'badge'
-eq "$(z2r_tls_download_parts "$dl|retry")" 'Данные: получено 65536 байт за 1.234 с (код 206) — со второй попытки, первая оборвалась|' 'download parts'
-eq "$(z2r_tls_short_result "$v" "$v" "$dl" both)" 'ok|данные 65536 байт за 1.234 с' 'both TLS'
-eq "$(z2r_tls_short_result "$v" "$bad" "$dl" both)" 'warn|работает только TLS 1.2, данные 65536 байт за 1.234 с' 'strict both TLS'
+eq "$(z2r_tls_download_parts "$dl|retry")" 'Данные: получено 64 КБ за 1.2 с (код 206) — со второй попытки, первая оборвалась|' 'download parts'
+eq "$(z2r_tls_short_result "$v" "$v" "$dl" both)" 'ok|данные 64 КБ за 1.2 с' 'both TLS'
+eq "$(z2r_tls_short_result "$v" "$bad" "$dl" both)" 'warn|работает только TLS 1.2, данные 64 КБ за 1.2 с' 'strict both TLS'
 eq "$(z2r_tls_short_result "$v" "$v" "$dl|retry")" 'warn|срез нестабильный, повтор прошёл' 'retry'
 eq "$(z2r_tls_target_verdict "$v" "$v" "$dl")" 'ok|Сайт доступен: TLS работает, данные идут.' 'verdict'
 # Optional output-variable API avoids subshells and must not shadow caller locals.
@@ -92,6 +93,7 @@ check_assignments
 
 # Exercise the real coordinator with deterministic probes (no network).
 source "$REPO_DIR/lib/netcheck.sh"
+source "$REPO_DIR/lib/ui.sh"
 z2r_tls_poll_sleep() { command sleep 0.01; }
 z2r_tls_probe_version() { printf '%s\n' "$v"; }
 z2r_tls_probe_download() {
