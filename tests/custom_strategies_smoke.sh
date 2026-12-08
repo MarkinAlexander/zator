@@ -38,7 +38,7 @@ mkdir -p "$ORCH_DIR" "$ROOT/files/fake"
 # подопытный fakemultisplit-49) убираем из моков: смоук писан под штатную
 # нумерацию блоков (P5 max=32, tpl max=44), а в ветке базовая линия сдвинута
 _smoke_strip_experimental() {
-	sed -E '/--lua-desync=(randfake|quicrand|hostshuffler|randstream):/d; /fakemultisplit:fake_blob=fake_default_tls:tls_mod=rnd,padencap.*strategy=50/d; /tcpseg:pos=0,sniext\+1:strategy=45/d'
+	sed -E '/(-lua-desync=|:)(randfake|quicrand|hostshuffler|randstream):/d; /fakemultisplit:fake_blob=fake_default_tls:tls_mod=rnd,padencap.*strategy=50/d; /tcpseg:pos=0,sniext\+1:strategy=45/d'
 }
 tr -d '\r' < "$REPO_DIR/config.default" | sed -e "s#/opt/zapret2#$ROOT#g" | _smoke_strip_experimental > "$CFG"
 printf 'WGFAKE' > "$ROOT/files/fake/wg_initial_fake_2.bin"
