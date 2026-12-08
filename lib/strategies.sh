@@ -174,12 +174,16 @@ _orch_profile_manual_sweep() {
             check_googlevideo_access "$Z2R_MEDIA_VIDEO_ID"
         elif [ "$profile" = 5 ] && [ "${Z2R_MEDIA_READY:-0}" = 1 ] \
             && type z2r_quic_single_round >/dev/null 2>&1; then
-            # Ручная QUIC-проверка: тот же круг из 5 проб, что и в переборе.
+            # Ручная QUIC-проверка: тот же круг из 5 проб, что и в переборе,
+            # обе семьи параллельно — отдельные строки v4/v6.
             _z2r_quic_settle
-            local quic_verdict
-            quic_verdict="$(z2r_quic_single_round "$s")" || quic_verdict=""
+            local quic_verdicts q4 q6
+            quic_verdicts="$(z2r_quic_round_dual "$s")" || quic_verdicts=""
+            q4="$(printf '%s\n' "$quic_verdicts" | sed -n 1p)"; q4="${q4#4|}"
+            q6="$(printf '%s\n' "$quic_verdicts" | sed -n 2p)"; q6="${q6#6|}"
             if type z2r_quic_print_verdict >/dev/null 2>&1; then
-                z2r_quic_print_verdict "$s" "$quic_verdict"
+                [ -n "$q4" ] && [ "${q4%%|*}" != "skip" ] && z2r_quic_print_verdict "$s" "$q4" "v4"
+                [ -n "$q6" ] && [ "${q6%%|*}" != "skip" ] && z2r_quic_print_verdict "$s" "$q6" "v6"
             fi
         elif [ -n "$test_url" ]; then
             echo "Проверка доступа: $test_url"

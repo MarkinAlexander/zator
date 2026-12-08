@@ -9,6 +9,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 source lib/youtube_media.sh
 source lib/ui.sh
+source lib/netcheck.sh
 source lib/quic_media.sh
 source lib/strategies.sh
 
@@ -627,8 +628,8 @@ orch_locked_clear 5 udp
     z2r_media_prepare() { Z2R_MEDIA_DIR="$media"; Z2R_MEDIA_READY=1; return 0; }
     z2r_quic_single_round() { echo 'green|2500000|h3 5/5 (кусок 1, кусок 2, кусок 3, середина, конец): 0.5 МБ/с'; }
     orch_locked_clear 5 udp
-    out_c="$(ansi_clean "$(printf '23\nM7lc1UVf-VE\n1\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
-    printf '%s' "$out_c" | grep -q "QUIC: OK" || fail "ручной подбор: нет QUIC-вердикта: $out_c"
+    out_c="$(ansi_clean "$(printf '23\nM7lc1UVf-VE\n0\n1\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+    printf '%s' "$out_c" | grep -q "QUIC v4: OK" || fail "ручной подбор: нет QUIC-вердикта: $out_c"
     printf '%s' "$out_c" | grep -q "h3 5/5" || fail "ручной подбор: вердикт без деталей круга: $out_c"
     printf '%s' "$out_c" | grep -q "Стратегия 23 сохранена для профиля 5." \
       || fail "ручной подбор: стратегия 23 не сохранена: $out_c"
@@ -638,8 +639,8 @@ orch_locked_clear 5 udp
       && fail "ручной подбор: успешное сохранение не должно помечаться прерванным"
     # Ответ 0 на финальный вопрос — отмена: прежний лок возвращён, проверка тоже была.
     orch_locked_set 5 udp 22
-    out_c="$(ansi_clean "$(printf '23\nM7lc1UVf-VE\n0\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
-    printf '%s' "$out_c" | grep -q "QUIC: OK" || fail "ручной подбор (отмена): нет QUIC-вердикта: $out_c"
+    out_c="$(ansi_clean "$(printf '23\nM7lc1UVf-VE\n0\n0\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+    printf '%s' "$out_c" | grep -q "QUIC v4: OK" || fail "ручной подбор (отмена): нет QUIC-вердикта: $out_c"
     test "$(orch_locked_get 5 udp)" = 22 \
       || fail "ручной подбор (отмена): прежний лок 22 потерян"
     orch_locked_clear 5 udp
@@ -663,7 +664,7 @@ orch_locked_clear 5 udp
         z2r_quic_single_round() { echo 'green|2500000|h3 5/5 (кусок 1, кусок 2, кусок 3, середина, конец): 0.5 МБ/с'; }
         orch_locked_clear 5 udp
         # Оффер теперь ПЕРВЫЙ (до промпта стратегии): вход 1, стратегия, видео, сохранить.
-        out_c="$(ansi_clean "$(printf '1\n23\nM7lc1UVf-VE\n1\n\n' | Z2R_QUIC_ASSUME_TTY=1 orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+        out_c="$(ansi_clean "$(printf '1\n23\nM7lc1UVf-VE\n0\n1\n\n' | Z2R_QUIC_ASSUME_TTY=1 orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
         # read -p не печатает промпт при пайпе — assert'им вход оффера и факт установки.
         printf '%s' "$out_c" | grep -q "h3-curl не найден: проверка видео" \
           || fail "ручной без curl: нет входа в предложение установки: $out_c"
@@ -671,7 +672,7 @@ orch_locked_clear 5 udp
           || fail "ручной без curl: установка не вызвалась: $out_c"
         test -s "$ZATOR_ROOT/tools/bin/curl-h3-i686" \
           || fail "ручной без curl: мок-установка не сработала"
-        printf '%s' "$out_c" | grep -q "QUIC: OK" \
+        printf '%s' "$out_c" | grep -q "QUIC v4: OK" \
           || fail "ручной без curl: после установки нет QUIC-вердикта: $out_c"
         test "$(orch_locked_get 5 udp)" = 23 \
           || fail "ручной без curl: лок = $(orch_locked_get 5 udp), ожидался 23"
@@ -685,7 +686,7 @@ orch_locked_clear 5 udp
         # Не-tty: предложение установки НЕ появляется, деградация без проверки.
         rm -f "$ZATOR_ROOT/tools/bin/curl-h3-i686"
         orch_locked_clear 5 udp
-        out_c="$(ansi_clean "$(printf '7\nM7lc1UVf-VE\n0\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+        out_c="$(ansi_clean "$(printf '7\nM7lc1UVf-VE\n0\n0\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
         printf '%s' "$out_c" | grep -q "подбор без QUIC-проверки" \
           || fail "ручной без curl (не-tty): нет сообщения деградации: $out_c"
         printf '%s' "$out_c" | grep -q "h3-curl: установлен (мок)" \
@@ -705,7 +706,7 @@ orch_locked_clear 5 udp
         config_profile_max_strategy() { case "$1" in 5) echo 32 ;; *) echo 0 ;; esac; }
         z2r_quic_single_round() { echo 'green|2500000|h3 5/5 (кусок 1, кусок 2, кусок 3, середина, конец): 0.5 МБ/с'; }
         orch_locked_clear 5 udp
-        out_c="$(ansi_clean "$(printf '12\nM7lc1UVf-VE\n1\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
+        out_c="$(ansi_clean "$(printf '12\nM7lc1UVf-VE\n0\n1\n\n' | orch_profile_try 5 "Профиль 5" "udp" "" 2>&1)")"
         printf '%s' "$out_c" | grep -q "Стратегия 12 сохранена для профиля 5." \
           || fail "set -e: ручной путь с SETTLE=0 упал: $out_c"
         # 7i-3: сбой записи лока на восстановлении — вызывающий жив.
@@ -794,11 +795,12 @@ z2r_quic_curl_detect() { echo "$TMP_DIR/bin/curl-h3-mock"; return 0; }
 sr_calls="$TMP_DIR/sr_calls.11"; : > "$sr_calls"
 curl_env_file="$TMP_DIR/curl_env.11"; : > "$curl_env_file"
 z2r_quic_single_round() { echo "$1" >> "$sr_calls"; printf '%s' "${Z2R_QUIC_CURL:-UNSET}" > "$curl_env_file"; printf 'green|2500000|h3 5/5 (кусок 1): 2 МБ/с\n'; }
+z2r_gv_dns_gate() { return 0; }
 rc=0; out="$(Z2R_MEDIA_DIR="$media11" Z2R_MEDIA_READY=1 z2r_quic_access_check 2>&1)" || rc=$?
 [ "$rc" = 0 ] || fail "11: green-проба не должна падать (rc=$rc): $out"
 printf '%s' "$out" | grep -q "Проверка видео по QUIC (профиль 5, текущая стратегия)" \
   || fail "11: нет заголовка проверки: $out"
-printf '%s' "$(ansi_clean "$out")" | grep -q "QUIC: OK" || fail "11: нет строки QUIC: OK: $out"
+printf '%s' "$(ansi_clean "$out")" | grep -q "QUIC v4: OK" || fail "11: нет строки QUIC v4: OK: $out"
 [ "$(cat "$sr_calls")" = "01" ] || fail "11: single_round должен зваться с меткой 01: $(cat "$sr_calls")"
 [ "$(cat "$curl_env_file")" = "$TMP_DIR/bin/curl-h3-mock" ] \
   || fail "11: проба должна получать Z2R_QUIC_CURL с h3-curl: $(cat "$curl_env_file")"
@@ -827,7 +829,7 @@ printf '%s' "$out" | grep -q "QUIC-проверка пропущена" \
 z2r_gv_dns_gate() { return 0; }
 z2r_quic_single_round() { printf 'held|0|проверяется удержание TSPU\n'; }
 out="$(Z2R_MEDIA_DIR="$media11" Z2R_MEDIA_READY=1 z2r_quic_access_check 2>&1)"
-printf '%s' "$(ansi_clean "$out")" | grep -q "QUIC: HELD" \
+printf '%s' "$(ansi_clean "$out")" | grep -q "QUIC v4: HELD" \
   || fail "11: held-вердикт не дошёл до строки: $out"
 
 # медиа-кеша нет: готовится сам, потом проба
@@ -837,7 +839,7 @@ printf '12000000|video/mp4|rr1---sn-example.googlevideo.com|4102444800\n' > "$pr
 printf 'url = "https://rr1---sn-example.googlevideo.com/videoplayback?expire=4102444800&sig=REDACTED"\n' > "$prep_dir/video.curl"
 z2r_media_prepare() { Z2R_MEDIA_DIR="$prep_dir"; Z2R_MEDIA_READY=1; return 0; }
 out="$(Z2R_MEDIA_DIR="" Z2R_MEDIA_READY=0 z2r_quic_access_check 2>&1)"
-printf '%s' "$(ansi_clean "$out")" | grep -q "QUIC: OK" \
+printf '%s' "$(ansi_clean "$out")" | grep -q "QUIC v4: OK" \
   || fail "11: prepare должен готовить кеш до пробы: $out"
 # медиа UNKNOWN после prepare: пропуск без пробы
 z2r_media_prepare() { Z2R_MEDIA_DIR="$prep_dir"; Z2R_MEDIA_READY=0; return 0; }
@@ -847,5 +849,47 @@ printf '%s' "$out" | grep -q "медиа UNKNOWN, проверка пропущ�
 
 unset -f z2r_quic_curl_detect z2r_quic_single_round z2r_gv_dns_gate z2r_media_prepare
 source lib/quic_media.sh   # восстановить настоящие функции после unset
+
+# == round_dual: параллельные семьи, вывод "4|…" и "6|…" ==
+(
+    z2r_quic_single_round() {
+        case "${Z2R_MEDIA_FAMILY:--4}" in
+            -6) echo 'green|2000000|h3 5/5: 2 МБ/с' ;;
+            *) echo 'held|0|окно холда' ;;
+        esac
+    }
+    z2r_ipv6_available() { case "${Z2R_IPV6_AVAILABLE:-}" in 0) return 1 ;; *) return 0 ;; esac; }
+    z2r_ipv6_aaaa() { return 0; }
+    v="$(z2r_quic_round_dual 5)"
+    printf '%s\n' "$v" | sed -n 1p | grep -q '^4|held|0|окно холда$' \
+      || fail "round_dual: v4-строка неверна: $v"
+    printf '%s\n' "$v" | sed -n 2p | grep -q '^6|green|2000000|h3 5/5: 2 МБ/с$' \
+      || fail "round_dual: v6-строка неверна: $v"
+    v="$(Z2R_IPV6_AVAILABLE=0 z2r_quic_round_dual 5)"
+    printf '%s\n' "$v" | sed -n 2p | grep -q '^6|skip|0|$' \
+      || fail "round_dual: без v6 должна быть skip-строка: $v"
+)
+(
+    z2r_quic_single_round() { echo 'green|2500000|h3 5/5: 2.5 МБ/с'; }
+    z2r_ipv6_available() { return 0; }
+    v="$(z2r_quic_round_dual 5)"
+    printf '%s\n' "$v" | sed -n 1p | grep -q '^4|green|2500000' \
+      || fail "round_dual: зелёный v4 сломан: $v"
+    printf '%s\n' "$v" | sed -n 2p | grep -q '^6|green|2500000' \
+      || fail "round_dual: v6-проба при зелёном v4 не выполнялась: $v"
+)
+(
+    z2r_quic_single_round() {
+        case "${Z2R_MEDIA_FAMILY:--4}" in
+            -6) echo 'warn|900000|h3 2/5' ;;
+            *) echo 'held|0|окно холда' ;;
+        esac
+    }
+    z2r_ipv6_available() { return 0; }
+    z2r_ipv6_aaaa() { return 0; }
+    v="$(z2r_quic_strategy_verdict 5)"
+    printf '%s' "$v" | grep -q '(IPv6; v4 held)' \
+      || fail "strategy_verdict: победитель v6 без пометки обеих семей: $v"
+)
 
 echo 'quic media smoke ok'

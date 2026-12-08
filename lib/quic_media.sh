@@ -255,7 +255,11 @@ z2r_quic_probe() (
     local length mime host expire end rc pid curl_bin ca
     local code ver bytes tcp tls ttfb total speed state reason range_valid
     local url_override="${5:-}" redirects="${6:-2}" config
-    local headers="$dir/quic-headers" metrics="$dir/quic-metrics"
+    # Файловые суффиксы семей: параллельные v4/v6 пробы не должны
+    # перезаписывать метрики и заголовки друг друга.
+    local fam="${Z2R_MEDIA_FAMILY:--4}" fs=""
+    case "$fam" in -6) fs="-v6" ;; esac
+    local headers="$dir/quic-headers$fs" metrics="$dir/quic-metrics$fs"
     case "$kind" in audio|video) ;; *) return 1 ;; esac
     case "$count" in ''|*[!0-9]*) return 1 ;; esac
     [ "$count" -ge 4096 ] && [ "$count" -le 2097152 ] || return 1
@@ -273,7 +277,7 @@ z2r_quic_probe() (
     if ca="$(z2r_quic_ca_bundle)"; then export CURL_CA_BUNDLE="$ca"; fi
     # Один владелец EXIT cleanup на всю цепочку перенаправлений.
     trap '{ [ -z "${pid:-}" ] || { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; }
-        rm -f "$dir/quic-curl.conf" "$headers" "$metrics"; } 2>/dev/null' EXIT
+        rm -f "$dir/quic-curl.conf$fs" "$headers" "$metrics"; } 2>/dev/null' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
     while :; do
@@ -283,11 +287,11 @@ z2r_quic_probe() (
         if [ -n "$url_override" ]; then
             # Только подписанный redirect CDN; URL по-прежнему не в argv.
             z2r_media_url_valid "$url_override" || return 1
-            config="$dir/quic-curl.conf"
+            config="$dir/quic-curl.conf$fs"
             printf 'url = "%s"\n' "$url_override" > "$config" || return 1
         fi
         # Один curl = новое QUIC-соединение. stderr не должен раскрывать URL.
-        "$curl_bin" -q -4 --noproxy '*' --http3-only -s \
+        "$curl_bin" -q "${Z2R_MEDIA_FAMILY:--4}" --noproxy '*' --http3-only -s \
             --config "$config" -A "$(z2r_quic_probe_ua)" \
             --range "$offset-$end" --max-filesize "$count" --limit-rate 2M \
             --connect-timeout 5 --max-time 15 --speed-limit 1024 --speed-time 10 \
@@ -478,7 +482,7 @@ z2r_quic_single_round() {
         label="$(_z2r_quic_pos_label "$key")"
         [ "$i" = 0 ] || _z2r_quic_attempt_pause
         i=$((i + 1))
-        if [ -t 2 ]; then
+        if [ -t 2 ] && [ "${_Z2R_QUIC_ANIM:-1}" != 0 ]; then
             printf '\r\033[K[%s] проба %d/5 (%s)...' "$s" "$i" "$label" >&2
         fi
         row="$(z2r_quic_check "$key")" || row=""
@@ -494,7 +498,7 @@ EOF
             ok_n=$((ok_n + 1))
             speed_sum="$(awk -v a="$speed_sum" -v b="$sp" 'BEGIN{printf "%.0f", a + b}')"
             ok_positions="${ok_positions}${ok_positions:+, }${label}"
-            if [ -t 2 ]; then
+            if [ -t 2 ] && [ "${_Z2R_QUIC_ANIM:-1}" != 0 ]; then
                 printf '\r\033[K[%s] проба %d/5 (%s): OK, %s МБ/с' \
                     "$s" "$i" "$label" "$(_z2r_quic_speed_mbps "$sp")" >&2
             fi
@@ -503,7 +507,7 @@ EOF
             fail_details="${fail_details}${fail_details:+, }${label} — ${mark}"
             [ -n "$re_first" ] || re_first="$re"
             re_last="$re"
-            if [ -t 2 ]; then
+            if [ -t 2 ] && [ "${_Z2R_QUIC_ANIM:-1}" != 0 ]; then
                 printf '\r\033[K[%s] проба %d/5 (%s): %s' "$s" "$i" "$label" "$mark" >&2
             fi
         fi
@@ -520,10 +524,69 @@ EOF
             "$speed_sum" "$ok_n" "$total" "$ok_positions" "$fail_details" \
             "$(_z2r_quic_speed_mbps "$(awk -v s="$speed_sum" -v n="$ok_n" 'BEGIN{printf "%.0f", s / n}')")")"
     fi
-    [ -t 2 ] && printf '\r\033[K' >&2
+    [ -t 2 ] && [ "${_Z2R_QUIC_ANIM:-1}" != 0 ] && printf '\r\033[K' >&2
     printf '%s\n' "$out"
     return 0
 }
+
+_z2r_quic_rank() {
+    case "$1" in
+        green) echo 3 ;;
+        warn) echo 2 ;;
+        unknown) echo 1 ;;
+        *) echo 0 ;;
+    esac
+}
+
+_z2r_quic_tok_word() {
+    case "$1" in
+        green) echo ok ;;
+        warn) echo warn ;;
+        unknown) echo unk ;;
+        skip) echo "" ;;
+        *) echo held ;;
+    esac
+}
+
+# Обе семьи параллельно (ждётся одновременно, не суммой): вывод — две строки
+# "4|token|speed|short" и "6|token|speed|short"; "6|skip|0|" когда v6 не
+# проверялся (нет v6/AAAA). Анимация проб живёт только у v4-раунда.
+z2r_quic_round_dual() (
+    local s="$1" gh aaaa tdir out4 out6 p6
+    gh=""
+    if [ -n "${Z2R_MEDIA_DIR:-}" ] && [ -s "${Z2R_MEDIA_DIR}/video.params" ]; then
+        IFS='|' read -r _ _ gh _ < "${Z2R_MEDIA_DIR}/video.params" 2>/dev/null || gh=""
+    fi
+    # Нет детектора (модуль без netcheck) или v6 недоступен — только v4.
+    if ! type z2r_ipv6_available >/dev/null 2>&1 || ! z2r_ipv6_available; then
+        out4="$(Z2R_MEDIA_FAMILY=-4 z2r_quic_single_round "$s")" || out4=""
+        printf '4|%s\n6|skip|0|\n' "${out4:-cancelled|0|}"
+        return 0
+    fi
+    if [ -n "$gh" ]; then
+        aaaa=2
+        if type z2r_ipv6_aaaa >/dev/null 2>&1; then
+            if z2r_ipv6_aaaa "$gh"; then aaaa=0; else aaaa=$?; fi
+        fi
+        if [ "$aaaa" = "1" ]; then
+            out4="$(Z2R_MEDIA_FAMILY=-4 z2r_quic_single_round "$s")" || out4=""
+            printf '4|%s\n6|skip|0|\n' "${out4:-cancelled|0|}"
+            return 0
+        fi
+    fi
+    tdir="$(mktemp -d "${TMPDIR:-/tmp}/z2r-quic-dual.XXXXXX")" || return 1
+    trap 'rm -rf "$tdir"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+    ( Z2R_MEDIA_FAMILY=-6 _Z2R_QUIC_ANIM=0 z2r_quic_single_round "$s" ) \
+        > "$tdir/v6" 2>/dev/null </dev/null &
+    p6=$!
+    out4="$(Z2R_MEDIA_FAMILY=-4 z2r_quic_single_round "$s")" || out4=""
+    wait "$p6" 2>/dev/null || true
+    out6="$(cat "$tdir/v6" 2>/dev/null)" || out6=""
+    printf '4|%s\n' "${out4:-cancelled|0|}"
+    printf '6|%s\n' "${out6:-cancelled|0|}"
+)
 
 # Вердикт одной стратегии: Z2R_QUIC_ROUNDS повторов полного круга проб
 # (1..5, по умолчанию 1), один за другим по той же стратегии — больше
@@ -540,13 +603,31 @@ z2r_quic_strategy_verdict() {
     [ "$rounds" -ge 1 ] || rounds=1
     [ "$rounds" -le 5 ] || rounds=5
     local r out token rest speed short
-    local n_g=0 n_w=0 n_u=0 n_h=0 sum_speed=0
+    local n_g=0 n_w=0 n_u=0 n_h=0 sum_speed=0 n_win6=0
     local last_token="" last_short="" disp
+    local r4 r6 t4 t6 win fam w4 w6
     for ((r = 1; r <= rounds; r++)); do
-        out="$(z2r_quic_single_round "$s")" || out=""
-        token="${out%%|*}"; rest="${out#*|}"; speed="${rest%%|*}"; short="${rest#*|}"
-        if [ "$token" = "cancelled" ] || [ -z "$out" ]; then
+        out="$(z2r_quic_round_dual "$s")" || out=""
+        r4="$(printf '%s\n' "$out" | sed -n 1p)"; r4="${r4#4|}"
+        r6="$(printf '%s\n' "$out" | sed -n 2p)"; r6="${r6#6|}"
+        t4="${r4%%|*}"; t6="${r6%%|*}"
+        if [ -z "$out" ] || [ "$t4" = "cancelled" ] || [ "$t6" = "cancelled" ]; then
             printf 'cancelled|0|\n'; return 0
+        fi
+        # Победитель круга: ранг вердикта, при равенстве — v4.
+        if [ "$t6" != "skip" ] && [ "$(_z2r_quic_rank "$t6")" -gt "$(_z2r_quic_rank "$t4")" ]; then
+            win="$r6"; fam="6"
+        else
+            win="$r4"; fam="4"
+        fi
+        token="${win%%|*}"; rest="${win#*|}"; speed="${rest%%|*}"; short="${rest#*|}"
+        if [ "$t6" != "skip" ]; then
+            w4="$(_z2r_quic_tok_word "$t4")"; w6="$(_z2r_quic_tok_word "$t6")"
+            if [ "$fam" = "6" ]; then
+                short="$short (IPv6; v4 $w4)"
+            else
+                short="$short (v6 $w6)"
+            fi
         fi
         case "$token" in
             green)   n_g=$((n_g + 1)) ;;
@@ -554,6 +635,7 @@ z2r_quic_strategy_verdict() {
             unknown) n_u=$((n_u + 1)) ;;
             *)       token="held"; n_h=$((n_h + 1)) ;;
         esac
+        [ "$fam" = "6" ] && n_win6=$((n_win6 + 1))
         sum_speed="$(awk -v a="$sum_speed" -v b="$speed" 'BEGIN{printf "%.0f", a + b}')"
         last_token="$token"; last_short="$short"
         if [ "$rounds" -gt 1 ]; then
@@ -570,9 +652,10 @@ z2r_quic_strategy_verdict() {
         if [ "$rounds" = 1 ]; then
             printf 'green|%s|%s\n' "$sum_speed" "$last_short"
         else
-            printf 'green|%s|все %d повтора зелёные, в среднем %s МБ/с\n' \
+            printf 'green|%s|все %d повтора зелёные, в среднем %s МБ/с%s\n' \
                 "$sum_speed" "$rounds" \
-                "$(_z2r_quic_speed_mbps "$(awk -v s="$sum_speed" -v n="$((rounds * 5))" 'BEGIN{printf "%.0f", s / n}')")"
+                "$(_z2r_quic_speed_mbps "$(awk -v s="$sum_speed" -v n="$((rounds * 5))" 'BEGIN{printf "%.0f", s / n}')")" \
+                "$([ "$n_win6" = "$rounds" ] && echo ' (IPv6)' || echo '')"
         fi
     elif [ "$n_g" -gt 0 ]; then
         printf 'warn|%s|зелёных повторов %d/%d (смотри детали выше)\n' "$sum_speed" "$n_g" "$rounds"
@@ -890,12 +973,13 @@ z2r_quic_sweep_run() {
 # Цветная строка вердикта для ручного подбора (тот же формат, что в переборе).
 # Пустой/отменённый вердикт — проверка прервана.
 z2r_quic_print_verdict() {
-    local s="$1" verdict="$2"
+    local s="$1" verdict="$2" label="${3:-}" qlabel=""
     local token rest speed short color disp
     token="${verdict%%|*}"
     rest="${verdict#*|}"; speed="${rest%%|*}"; short="${rest#*|}"
+    [ -n "$label" ] && qlabel=" $label"
     if [ -z "$verdict" ] || [ "$token" = "cancelled" ]; then
-        echo -e "${yellow}  QUIC: проверка прервана.${plain}"
+        echo -e "${yellow}  QUIC${qlabel}: проверка прервана.${plain}"
         return 0
     fi
     case "$token" in
@@ -904,7 +988,7 @@ z2r_quic_print_verdict() {
         unknown) color="$yellow";  disp="UNKNOWN" ;;
         *)       color="$red";     disp="HELD" ;;
     esac
-    printf '%b  QUIC: %b%s%b %b%s%b\n' "${plain}" "$color" "$disp" "$plain" "$color" "$short" "$plain"
+    printf '%b  QUIC%s: %b%s%b %b%s%b\n' "${plain}" "$qlabel" "$color" "$disp" "$plain" "$color" "$short" "$plain"
     return 0
 }
 
@@ -951,8 +1035,15 @@ z2r_quic_access_check() (
     fi
     # Лок не меняем: проба идёт текущей стратегией профиля 5 (то, что юзер
     # реально живёт с прямо сейчас). «01» — только метка в stderr-анимации.
-    verdict="$(z2r_quic_single_round "01")" || verdict=""
-    z2r_quic_print_verdict "01" "$verdict"
+    verdicts="$(z2r_quic_round_dual "01")" || verdicts=""
+    r4="$(printf '%s\n' "$verdicts" | sed -n 1p)"; r4="${r4#4|}"
+    r6="$(printf '%s\n' "$verdicts" | sed -n 2p)"; r6="${r6#6|}"
+    if [ -n "$r4" ] && [ "${r4%%|*}" != "skip" ]; then
+        z2r_quic_print_verdict "01" "$r4" "v4"
+    fi
+    if [ -n "$r6" ] && [ "${r6%%|*}" != "skip" ]; then
+        z2r_quic_print_verdict "01" "$r6" "v6"
+    fi
     return 0
 )
 
