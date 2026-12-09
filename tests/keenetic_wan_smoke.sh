@@ -161,11 +161,13 @@ grep -q -- '--bind-fix' "$CFG" && fail "generic: в конфиг попал bind
 hardware=keenetic
 
 # --- 3b. атомарная синхронизация init из локального payload -----------------
+# фикстуры начинаются с шебанга, как настоящий init-скрипт: chmod в MSYS/Git
+# Bash не выставляет режим, [ -x ] там работает по эвристике содержимого
 INIT_SRC="$WORK/payload-zapret"
 INIT_DEST="$WORK/init.d/zapret2"
 mkdir -p "$WORK/init.d"
-printf '# old init\n' > "$INIT_DEST"
-printf '# updated init\n' > "$INIT_SRC"
+printf '#!/bin/sh\n# old init\n' > "$INIT_DEST"
+printf '#!/bin/sh\n# updated init\n' > "$INIT_SRC"
 config_keenetic_init_sync "$INIT_SRC" "$INIT_DEST" || fail "init sync завершился ошибкой"
 cmp -s "$INIT_SRC" "$INIT_DEST" || fail "init не заменён содержимым payload"
 [ -x "$INIT_DEST" ] || fail "init после замены потерял executable bit"

@@ -653,6 +653,24 @@ _custom_validate_kv() {
   case "$key" in
     repeats|fake_count|tcp_seq|tcp_ack|tcp_ts|increment|min|ipfrag_pos_udp|sni_snt_new|wsize|scale|disorder_after|byte)
       printf '%s' "$val" | grep -Eq '^-?[0-9]+$' || { echo "Ключ $key= ждёт целое число." >&2; return 1; } ;;
+    pad_min|pad_max|rep_min|rep_max|split_min|split_max|chunk_min|chunk_max|frag_min|frag_max|seqovl_min|seqovl_max|dcid_min|dcid_max|scid_max|pn_min|pn_max)
+      # числовые ручки zator-примитивов randfake/hostshuffler/randstream/quicrand:
+      # рандомизаторы молча деградируют через tonumber() or default — ошибку
+      # значения должен ловить валидатор, а не тихий fallback на проде
+      printf '%s' "$val" | grep -Eq '^[0-9]+$' || { echo "Ключ $key= ждёт целое неотрицательное число." >&2; return 1; } ;;
+    donor)
+      # quicrand: единственное значение — real (любое иное тихо означало бы
+      # блоб-режим; явный блоб-режим — просто не указывать donor)
+      [ "$val" = "real" ] || { echo "Ключ donor= поддерживает только real." >&2; return 1; } ;;
+    sni_mode)
+      [ "$val" = "rnd" ] || { echo "Ключ sni_mode= поддерживает только rnd." >&2; return 1; } ;;
+    fake_fool)
+      # hostshuffler: md5 — дефолт, badsum — опция для сетей без нормализации
+      [ "$val" = "badsum" ] || { echo "Ключ fake_fool= поддерживает только badsum (md5 — режим по умолчанию)." >&2; return 1; } ;;
+    snis)
+      # список доменов через запятую (как host=, но списком)
+      printf '%s' "$val" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(,[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)*$' \
+        || { echo "Ключ snis= ждёт домены через запятую (www.google.com,vk.ru)." >&2; return 1; } ;;
     seqovl)
       # число, маркер-позиция (блокчек: seqovl=midsld-1, host+1, sniext)
       # или #имя-блоба — длина блоба (fork apply_arg_prefix: tcpseg:seqovl=#pat)

@@ -604,17 +604,23 @@ function randstream(ctx, desync)
 		local cut1 = cuts[1] or 0
 		local lo = math.min(omin, omax)
 		if lo < cut1 + 60 then lo = math.min(cut1 + 60, omax) end
-		local ovl = rnd_int(lo, omax)
-		local pat
-		if desync.arg.seqovl_pattern and blob_exist(desync, desync.arg.seqovl_pattern) then
-			pat = blob(desync, desync.arg.seqovl_pattern)
-		elseif blob_exist(desync, "custom") then
-			pat = blob(desync, "custom")
-		else
-			pat = bcryptorandom(math.max(1, math.min(64, ovl)))
+		-- гарантия out-of-window: ovl ОБЯЗАН превышать cut1, иначе перекрытие
+		-- попадает в seq-окно потока и TSPU его дропает (живой A/B: s30 200,
+		-- in-window-вариант 71). При seqovl_max <= cut1 корректный оверлей
+		-- невозможен вовсе - не накладываем (просто разрез, без мусора).
+		if lo > cut1 then
+			local ovl = rnd_int(lo, omax)
+			local pat
+			if desync.arg.seqovl_pattern and blob_exist(desync, desync.arg.seqovl_pattern) then
+				pat = blob(desync, desync.arg.seqovl_pattern)
+			elseif blob_exist(desync, "custom") then
+				pat = blob(desync, "custom")
+			else
+				pat = bcryptorandom(math.max(1, math.min(64, ovl)))
+			end
+			parts[idx].data = pattern(pat, 1, ovl) .. parts[idx].data
+			parts[idx].seq = parts[idx].seq - ovl
 		end
-		parts[idx].data = pattern(pat, 1, ovl) .. parts[idx].data
-		parts[idx].seq = parts[idx].seq - ovl
 	end
 
 	-- 3. случайный порядок частей (только wire order, seq не меняется)

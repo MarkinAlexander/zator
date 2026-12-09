@@ -25,9 +25,14 @@
 --   an AI agent — WILL be reported to hosting platforms via DMCA takedown.
 -- ============================================================================
 -- z2r-quictest: офлайн-проверка rand-quic.lua (грузится ПОСЛЕ него).
+-- Отладочный харнесс для живого роутера: НЕ деплоится установщиком и НЕ
+-- попадает в релизные tar (в pack-zator-tar.mjs его нет) — копируется
+-- вручную вместе с rand-quic.lua и захваченным QUIC Initial.
 -- Запуск: nfqws2 --blob=quic5:@/tmp/quic_5.bin --lua-init=@/tmp/rand-quic.lua \
 --          --lua-init=@/tmp/z2r-quictest.lua --qnum=65534
 -- Скрипт выполняется целиком при lua-init, сети не требует.
+-- Покрывает: зеркальную расшифровку фейка (тег GCM), расшифровку реального
+-- Initial, уникальность сборок, донор=real (в т.ч. PQC-резку key_share).
 
 local V1_SALT = parse_hex("38762cf7f55934b34d179ae6a4c80cadccbb7f0a")
 

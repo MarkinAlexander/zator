@@ -132,7 +132,7 @@ local QUIC_SALTS = {
 	d29 = parse_hex("afbfec289993d24c9e9786f19c6111e04390a899"),
 	q50 = parse_hex("504574efd066fe2f9d945cfcdbd3a7f0d3b56b45"),
 	t50 = parse_hex("7ff579e5acd072915580304c43a2367c60488310"),
-	t51 = parse_hex("7a4edef4e7ccee5fa4506c1912c8ccda6e033d"),
+	t51 = parse_hex("7a4edef4e7ccee5fa4506c19124fc8ccda6e033d"),
 }
 
 -- копия QUICDraftVersion (protocol.c)
@@ -360,7 +360,9 @@ local function build_initial(desync, real, base, snis, arg)
 	-- varint длины всегда 2 байта: payload_len капится до 16383 (иначе некорректный фейк)
 	local pn_bytes = bcryptorandom(pn_len)
 	local payload_len = pn_len + frames_len + 16
-	local pad = target - (1 + 4 + 2 + #dcid + 1 + #scid + 1 + 2 + payload_len)
+	-- заголовок: flags(1)+ver(4)+dcid_len(1)+scid_len(1)+token_len(1)+length(2)
+	-- = 10 фикс-байт (token=0 -> 1 байт, payload>=64 -> 2-байтовый varint)
+	local pad = target - (1 + 4 + 1 + #dcid + 1 + #scid + 1 + 2 + payload_len)
 	if pad < 0 then pad = 0 end
 	payload_len = payload_len + pad
 	if payload_len > 16383 then

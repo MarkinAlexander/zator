@@ -967,6 +967,14 @@ end
 -- hostfakesplit, tls_client_hello_clone) blob= — реальный payload или имя
 -- поля: резать нельзя.
 local function z2r_fake_blob_arg(func)
+  -- НИЖЕ перечислены только примитивы, у которых blob/fake_blob — ГОТОВЫЙ фейк
+  -- (к ним применяется глобальный кап Z2R_CAP_FIELD). randfake/quicrand сюда
+  -- сознательно НЕ входят: их blob= — ИСТОЧНИК для сборки фейка (готовый фейк
+  -- строится tls_mod'ом/криптой на его основе), а свап clone/blob-override у
+  -- них всё равно работает
+  -- value-based — z2r_blob_override_swap матчит значение (maxru и UDP-имена),
+  -- не имя примитива. Занесение их сюда включило бы 1200-кап на блоб-источник
+  -- и молча сломало зеркальный режим randfake (кусается из полного фейка).
   if func == "fake" then return "blob" end
   if func == "fakemultisplit" or func == "fakemultidisorder" then return "fake_blob" end
   return nil
@@ -1025,6 +1033,7 @@ function blob_override_execute(desync, verdict, instance, profile_key)
   local target = clone_data and Z2R_CLONE_FIELD or name
   local saved_clone = desync[Z2R_CLONE_FIELD]
   local saved_cap = desync[Z2R_CAP_FIELD]
+  local saved_vers = desync[Z2R_VERS_FIELD]
   if clone_data then
     desync[Z2R_CLONE_FIELD] = clone_data
   end
@@ -1127,6 +1136,7 @@ function blob_override_execute(desync, verdict, instance, profile_key)
   end
   desync[Z2R_CLONE_FIELD] = saved_clone
   desync[Z2R_CAP_FIELD] = saved_cap
+  desync[Z2R_VERS_FIELD] = saved_vers
   if not ok then error(v, 0) end
   return v
 end

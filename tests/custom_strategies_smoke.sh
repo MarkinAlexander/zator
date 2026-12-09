@@ -678,12 +678,35 @@ custom_strategies_validate tpl 'randstream:split_min=2:split_max=4:seqovl_min=10
   || fail "validate: randstream (seqovl-вариант) должен проходить"
 custom_strategies_validate tpl 'randstream:split_min=2:split_max=3:shuffle:allpayload:nodrop' \
   || fail "validate: randstream (shuffle-вариант) должен проходить"
-custom_strategies_validate tpl 'hostshuffler:sni_pool:nofakehost:frag_min=0:chunk_min=2:chunk_max=5'   || fail "validate: hostshuffler pure (nofakehost) должен проходить"custom_strategies_validate tpl 'randstream:seqovl_pattern=maxru:split_min=2:split_max=3:seqovl_min=100:seqovl_max=700'   || fail "validate: randstream с клон-пэддингом (seqovl_pattern=maxru) должен проходить"
+custom_strategies_validate tpl 'hostshuffler:sni_pool:nofakehost:frag_min=0:chunk_min=2:chunk_max=5' \
+  || fail "validate: hostshuffler pure (nofakehost) должен проходить"
+custom_strategies_validate tpl 'randstream:seqovl_pattern=maxru:split_min=2:split_max=3:seqovl_min=100:seqovl_max=700' \
+  || fail "validate: randstream с клон-пэддингом (seqovl_pattern=maxru) должен проходить"
 if custom_strategies_validate tpl 'quicrand:blob=maxru' 2>/dev/null; then
   fail "validate: quicrand в TCP-блоке должен падать"
 fi
 if custom_strategies_validate p5 'randfake:blob=maxru' 2>/dev/null; then
   fail "validate: randfake в UDP-блоке должен падать"
+fi
+# --- 11b-neg. значения ручек zator-примитивов: ошибки ловит валидатор,
+# а не тихий tonumber()-fallback рандомизаторов на проде ---
+if custom_strategies_validate tpl 'randfake:blob=maxru:pad_min=abc:pad_max=5' 2>/dev/null; then
+  fail "validate: pad_min=abc должен падать"
+fi
+if custom_strategies_validate tpl 'randfake:blob=maxru:rep_min=-1:rep_max=3' 2>/dev/null; then
+  fail "validate: rep_min=-1 должен падать (отрицательные размеры запрещены)"
+fi
+if custom_strategies_validate tpl 'hostshuffler:host=www.google.com:fake_fool=md5' 2>/dev/null; then
+  fail "validate: fake_fool=md5 должен падать (md5 — дефолт, опция только badsum)"
+fi
+if custom_strategies_validate p5 'quicrand:blob=maxru:donor=imaginary' 2>/dev/null; then
+  fail "validate: donor=imaginary должен падать (только real)"
+fi
+if custom_strategies_validate tpl 'randfake:blob=maxru:sni_mode=random' 2>/dev/null; then
+  fail "validate: sni_mode=random должен падать (только rnd)"
+fi
+if custom_strategies_validate tpl 'randfake:blob=maxru:snis=www.google.com,.vk.ru' 2>/dev/null; then
+  fail "validate: snis с доменом, начинающимся с точки, должен падать"
 fi
 if custom_strategies_validate tpl 'nosuchprim:blob=maxru' 2>/dev/null; then
   fail "validate: неизвестный примитив должен падать"

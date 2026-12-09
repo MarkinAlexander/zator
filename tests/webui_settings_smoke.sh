@@ -121,7 +121,9 @@ sed "s#/opt/zator/webui/cgi-bin/_lib.sh#$CUSTOM_DIR/panel/cgi-bin/_lib.sh#" \
   "$REPO_DIR/webui/cgi-bin/custom.cgi" > "$CUSTOM_DIR/panel/cgi-bin/custom.cgi"
 printf ':\n' > "$CUSTOM_DIR/runtime/z2r_lib/config.sh"
 printf 'zapret2_running() { return 1; }\n' > "$CUSTOM_DIR/runtime/z2r_lib/orchestra_state.sh"
-for file in strategies netcheck; do
+# ui.sh обязателен: _lib.sh требует его в find_runtime_libs и source-ит
+# (ui_bytes_human для текстов netcheck) — без мока custom.cgi отвечал 500
+for file in ui strategies netcheck; do
   printf ':\n' > "$CUSTOM_DIR/runtime/z2r_lib/$file.sh"
 done
 cp "$REPO_DIR/lib/custom_strategies.sh" "$CUSTOM_DIR/runtime/z2r_lib/"

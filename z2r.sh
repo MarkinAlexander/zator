@@ -619,6 +619,8 @@ RST_GUARD_LUA="$ZATOR_ROOT/lua/rst-guard.lua"
 CIRCULAR_DETECTOR_LUA="$ZATOR_ROOT/lua/combined-detector.lua"
 SILENT_DROP_DETECTOR_LUA="$ZATOR_ROOT/lua/silent-drop-detector.lua"
 DNS_CLONE_LUA="$ZATOR_ROOT/lua/dns-clone.lua"
+RAND_DESYNC_LUA="$ZATOR_ROOT/lua/rand-desync.lua"
+RAND_QUIC_LUA="$ZATOR_ROOT/lua/rand-quic.lua"
 WSSIZE_RAMP_LUA="$ZATOR_ROOT/lua/wssize-ramp.lua"
 STRATEGY_LOCK_MANAGER_LUA="$ZATOR_ROOT/lua/strategy-lock-manager.lua"
 STRATEGY_VALIDATOR_WORKER="$ZATOR_ROOT/lua/strategy-validator.sh"
@@ -658,6 +660,10 @@ circular_runtime_update_from_repo() {
   z2r_download_project_file "$SILENT_DROP_DETECTOR_LUA" "lua/silent-drop-detector.lua" || return 1
   z2r_download_project_file "$DNS_CLONE_LUA" "lua/dns-clone.lua" || return 1
   z2r_download_project_file "$SNI_POOL_LUA" "lua/sni-pool.lua" || return 1
+  # ранд-модули ветки exp/rand-tls-quic (стратегии tpl 45-53 и P5 33-38):
+  # config.default подключает их через --lua-init, без файлов демона не старт
+  z2r_download_project_file "$RAND_DESYNC_LUA" "lua/rand-desync.lua" || return 1
+  z2r_download_project_file "$RAND_QUIC_LUA" "lua/rand-quic.lua" || return 1
   # SNI-наборы: sni_zator.txt — проектный (обновляем как есть: google, rkn,
   # будущие секции), sni_user.txt — пользовательский, существующий не
   # перезаписываем (как netrogat.txt); свои секции пользователь ведёт там.
@@ -779,6 +785,7 @@ if [ -f "$ZAPRET2_ROOT/config" ]; then
   fi
   if [ ! -s "$CIRCULAR_DETECTOR_LUA" ] || [ ! -s "$SILENT_DROP_DETECTOR_LUA" ] || \
      [ ! -s "$DNS_CLONE_LUA" ] || [ ! -s "$SNI_POOL_LUA" ] || \
+     [ ! -s "$RAND_DESYNC_LUA" ] || [ ! -s "$RAND_QUIC_LUA" ] || \
      [ ! -s "$STRATEGY_LOCK_MANAGER_LUA" ] || [ ! -s "$STRATEGY_VALIDATOR_WORKER" ]; then
     echo "Не найдены Lua-модули circular. Пытаюсь скачать из репозитория..."
     circular_runtime_update_from_repo || true
@@ -1099,7 +1106,7 @@ get_repo() {
   else
     rst_guard_lua_update_from_repo || true
   fi
-  if [ "${Z2R_GET_REPO_SKIP_EXISTING:-0}" = "1" ] && [ -s "$CIRCULAR_DETECTOR_LUA" ] && [ -s "$SILENT_DROP_DETECTOR_LUA" ] && [ -s "$DNS_CLONE_LUA" ] && [ -s "$SNI_POOL_LUA" ] && [ -s "$STRATEGY_LOCK_MANAGER_LUA" ]; then
+  if [ "${Z2R_GET_REPO_SKIP_EXISTING:-0}" = "1" ] && [ -s "$CIRCULAR_DETECTOR_LUA" ] && [ -s "$SILENT_DROP_DETECTOR_LUA" ] && [ -s "$DNS_CLONE_LUA" ] && [ -s "$SNI_POOL_LUA" ] && [ -s "$RAND_DESYNC_LUA" ] && [ -s "$RAND_QUIC_LUA" ] && [ -s "$STRATEGY_LOCK_MANAGER_LUA" ]; then
     :
   else
     circular_runtime_update_from_repo || return 1
