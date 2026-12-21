@@ -25,7 +25,7 @@
 # Модуль необязательный (как youtube_media.sh): старый bootstrap может его
 # не доставить — без него пункт A подбора профиля 5 просто не предлагается.
 
-Z2R_QUIC_PROBE_BYTES_DEFAULT=1048576
+Z2R_QUIC_PROBE_BYTES_DEFAULT=2097152
 Z2R_QUIC_CURL_SIZE_LIMIT=10485760
 
 if ! type z2r_media_prepare >/dev/null 2>&1 \
@@ -262,7 +262,7 @@ z2r_quic_probe() (
     local headers="$dir/quic-headers$fs" metrics="$dir/quic-metrics$fs"
     case "$kind" in audio|video) ;; *) return 1 ;; esac
     case "$count" in ''|*[!0-9]*) return 1 ;; esac
-    [ "$count" -ge 4096 ] && [ "$count" -le 2097152 ] || return 1
+    [ "$count" -ge 4096 ] && [ "$count" -le 4194304 ] || return 1
     case "$offset" in ''|*[!0-9]*) return 1 ;; esac
     IFS='|' read -r length mime host expire 2>/dev/null < "$dir/$kind.params" || return 1
     # Не скачивать целиком даже короткий поток; диапазон ограничен четвертью.
@@ -354,21 +354,23 @@ z2r_quic_probe() (
 
 # Одна проверка медиа для ТЕКУЩЕГО лока (стратегию ставит вызывающий):
 # видео с позиции pct (по умолчанию середина), размер Z2R_QUIC_PROBE_BYTES
-# (по доке ≤2МиБ на GET).
+# (дефолт 2 МиБ, потолок 4 МиБ — окно сегментной выдачи).
 # Одна проверка медиа для ТЕКУЩЕГО лока (стратегию ставит вызывающий).
 # key: 1|2|3 — куски подряд от начала ролика (0, count, 2*count);
 # mid — случайная середина; end — случайный кусок ближе к концу.
 # Для честного сравнения стратегий позиции mid/end фиксируются на ВЕСЬ прогон
 # (Z2R_QUIC_MID_PCT / Z2R_QUIC_END_PCT задаёт перебор; без них — своя
-# случайная на каждый вызов). Размер куска = Z2R_QUIC_PROBE_BYTES (по доке
-# ≤2МиБ, не более четверти потока). Z2R_QUIC_JITTER — случайное смещение
+# случайная на каждый вызов). Размер куска = Z2R_QUIC_PROBE_BYTES (дефолт
+# 2 МиБ, потолок 4 МиБ; живые измерения 12.21: 4-8 МиБ одним потоком без
+# резки, потолок из окна выдачи — «кусок 3» читает до 3×S ≤ 2×deep_max).
+# Z2R_QUIC_JITTER — случайное смещение
 # ±N% от куска на каждую пробу (0 — детерминированно).
 z2r_quic_check() {
     local key="${1:-1}" count="${Z2R_QUIC_PROBE_BYTES:-$Z2R_QUIC_PROBE_BYTES_DEFAULT}" row
     local length mime host expire jitter span offset max_off pct deep_max
     case "$key" in 1|2|3|mid|end) ;; *) key=1 ;; esac
     case "$count" in ''|*[!0-9]*) count="$Z2R_QUIC_PROBE_BYTES_DEFAULT" ;; esac
-    [ "$count" -ge 4096 ] && [ "$count" -le 2097152 ] || count="$Z2R_QUIC_PROBE_BYTES_DEFAULT"
+    [ "$count" -ge 4096 ] && [ "$count" -le 4194304 ] || count="$Z2R_QUIC_PROBE_BYTES_DEFAULT"
     if [ "${Z2R_MEDIA_READY:-0}" != 1 ] || [ -z "${Z2R_MEDIA_DIR:-}" ]; then
         printf 'UNKNOWN|resolver_unavailable|0|0|000|0|0|0|0|0|0\n'; return 0
     fi
@@ -379,6 +381,15 @@ z2r_quic_check() {
     case "$length" in ''|*[!0-9]*) length=0 ;; esac
     [ "$length" -gt 0 ] || { printf 'UNKNOWN|invalid_params|0|0|000|0|0|0|0|0|0\n'; return 0; }
     [ "$count" -le $((length / 4)) ] || count=$((length / 4))
+    # Потолок куска согласован с окном выдачи (deep_max): «кусок 3» читает
+    # до 3×S, весь план должен оставаться внутри 2×deep_max (~16 МиБ зелёной
+    # зоны сегментной выдачи). deep_max=0 — кап выкл, размером владеет юзер.
+    deep_max="${Z2R_MEDIA_DEEP_MAX_BYTES:-8388608}"
+    case "$deep_max" in ''|*[!0-9]*) deep_max=8388608 ;; esac
+    if [ "$deep_max" -gt 0 ] && [ "$count" -gt $((deep_max * 2 / 3)) ]; then
+        count=$((deep_max * 2 / 3))
+        [ "$count" -ge 4096 ] || count=4096
+    fi
     case "$key" in
         1) offset=0 ;;
         2) offset="$count" ;;
@@ -412,12 +423,11 @@ z2r_quic_check() {
     # стратегии одинаково жёлтые — позицию знает только CDN, не канал.
     # 8 МиБ = mid, 16 МиБ = end — проверенная зелёная зона; end вдвое глубже
     # mid, чтобы позиции не совпадали под капом.
-    deep_max="${Z2R_MEDIA_DEEP_MAX_BYTES:-8388608}"
-    case "$deep_max" in ''|*[!0-9]*) deep_max=8388608 ;; esac
     if [ "$deep_max" -gt 0 ]; then
         case "$key" in
             mid) [ "$offset" -gt "$deep_max" ] && offset="$deep_max" ;;
-            end) [ "$offset" -gt $((deep_max * 2)) ] && offset=$((deep_max * 2)) ;;
+            # end ≤ 2×deep_max − count: чтение конца целиком внутри окна
+            end) [ "$offset" -gt $((deep_max * 2 - count)) ] && offset=$((deep_max * 2 - count)) ;;
         esac
     fi
     max_off=$((length - count))
