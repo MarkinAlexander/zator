@@ -550,9 +550,11 @@ z2r_media_check_manual() (
 
 # Один план для всех режимов: аудио+видео+удалённый диапазон у резолвера;
 # у прямой ссылки — начало и середину её единственного потока. Ступеньки
-# 256К/512К/1М (жилое наблюдение 18.11: каналы/анти-бот режут Range-ответы
-# ровно на 512К — прежние 1М/2М падали целиком; теперь первый видео-кусок
-# проходит, а verify-ступень локализует порог среза).
+# 256К/2М/4М (12.22: 512К-резка 18.11 ушла — TCP-куски 4 МиБ проходят целиком
+# и от начала, и с позиции verify через лок стратегии; скорости на длинных
+# кусках выше — короткие не выходят из slow-start). Verify-ступень по-прежнему
+# локализует порог среза; если резка вернётся — env-ручки вниз:
+# Z2R_MEDIA_VIDEO_BYTES=524288 Z2R_MEDIA_VERIFY_BYTES=1048576.
 z2r_media_check() {
     local strategy="${1:-}" item kind count middle row state reason
     local rc code bytes tcp tls ttfb total speed plan_n plan_i
@@ -560,11 +562,11 @@ z2r_media_check() {
         printf 'UNKNOWN|resolver_unavailable|0|000|0|0|0|0|0|0\n'; return 0
     fi
     if [ -f "$Z2R_MEDIA_DIR/audio.params" ] && [ -f "$Z2R_MEDIA_DIR/video.params" ]; then
-        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "video:${Z2R_MEDIA_VIDEO_BYTES:-524288}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-1048576}:1"
+        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "video:${Z2R_MEDIA_VIDEO_BYTES:-2097152}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-4194304}:1"
     elif [ -f "$Z2R_MEDIA_DIR/audio.params" ]; then
-        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "audio:${Z2R_MEDIA_VERIFY_BYTES:-1048576}:1"
+        set -- "audio:${Z2R_MEDIA_AUDIO_BYTES:-262144}:0" "audio:${Z2R_MEDIA_VERIFY_BYTES:-4194304}:1"
     elif [ -f "$Z2R_MEDIA_DIR/video.params" ]; then
-        set -- "video:${Z2R_MEDIA_VIDEO_BYTES:-524288}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-1048576}:1"
+        set -- "video:${Z2R_MEDIA_VIDEO_BYTES:-2097152}:0" "video:${Z2R_MEDIA_VERIFY_BYTES:-4194304}:1"
     else
         printf 'UNKNOWN|no_stream|0|000|0|0|0|0|0|0\n'; return 0
     fi
@@ -608,7 +610,7 @@ _z2r_media_fam_tag() {
 # (2..8, по умолчанию 4; 0 = выключить серию).
 z2r_media_stability() {
     local dir="$1" chunks="${2:-${Z2R_MEDIA_STABILITY_CHUNKS:-4}}"
-    local count="${Z2R_MEDIA_VIDEO_BYTES:-524288}"
+    local count="${Z2R_MEDIA_VIDEO_BYTES:-2097152}"
     local length mime host expire offset i row state reason rc code bytes total speed
     local ok=0 speeds="" fails="" chunk_label
     case "$chunks" in ''|*[!0-9]*) chunks=4 ;; esac

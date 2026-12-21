@@ -73,6 +73,10 @@ printf '16777216|video/mp4|rr3---sn-stab.example.googlevideo.com|4102444800\n' >
 printf 'url = "https://rr3---sn-stab.example.googlevideo.com/videoplayback?expire=4102444800&sig=STAB"\n' > "$MD/video.curl"
 printf '4102444800\n' > "$MD/expires"
 
+# Размер куска закреплён: тест проверяет механику серии и смещения,
+# а не дефолт (дефолт поднят до 2 МиБ 12.22).
+export Z2R_MEDIA_VIDEO_BYTES=524288
+
 # --- 1. смещения: серия 4х512К идёт подряд с нуля -----------------------------
 : > "$STAB_SEQ"; : > "$STAB_LOG"
 export STAB_PLAN="ok ok ok ok"
