@@ -745,6 +745,13 @@ z2r_media_probe() (
     # Не скачивать целиком даже короткий поток; оба диапазона ограничены четвертью.
     [ "$count" -le $((length / 4)) ] || count=$((length / 4))
     offset=0; [ "$middle" != 1 ] || offset=$((length / 2))
+    # Глубина verify-ступени ограничена (Z2R_MEDIA_DEEP_MAX_BYTES, 0 = кап выкл):
+    # максимальный itag даёт гигабайтные потоки, гуглCDN на глубоких Range
+    # отвечает 503/медленно — кап держит пробу в горячей зоне CDN. Явный
+    # offset_fix (серия стабильности) перекрывает кап намеренно.
+    local deep_max="${Z2R_MEDIA_DEEP_MAX_BYTES:-33554432}"
+    case "$deep_max" in ''|*[!0-9]*) deep_max=33554432 ;; esac
+    [ "$deep_max" -gt 0 ] && [ "$middle" = 1 ] && [ "$offset" -gt "$deep_max" ] && offset="$deep_max"
     case "$offset_fix" in ''|*[!0-9]*) ;; *) offset="$offset_fix" ;; esac
     [ "$offset" -le $((length - count)) ] || offset=$((length - count))
     end=$((offset + count - 1))

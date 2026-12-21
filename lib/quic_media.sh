@@ -365,7 +365,7 @@ z2r_quic_probe() (
 # ±N% от куска на каждую пробу (0 — детерминированно).
 z2r_quic_check() {
     local key="${1:-1}" count="${Z2R_QUIC_PROBE_BYTES:-$Z2R_QUIC_PROBE_BYTES_DEFAULT}" row
-    local length mime host expire jitter span offset max_off pct
+    local length mime host expire jitter span offset max_off pct deep_max
     case "$key" in 1|2|3|mid|end) ;; *) key=1 ;; esac
     case "$count" in ''|*[!0-9]*) count="$Z2R_QUIC_PROBE_BYTES_DEFAULT" ;; esac
     [ "$count" -ge 4096 ] && [ "$count" -le 2097152 ] || count="$Z2R_QUIC_PROBE_BYTES_DEFAULT"
@@ -404,6 +404,19 @@ z2r_quic_check() {
         offset=$((offset + (RANDOM % (2 * span + 1)) - span))
     fi
     [ "$offset" -lt 0 ] && offset=0
+    # Глубина mid/end ограничена (Z2R_MEDIA_DEEP_MAX_BYTES, 0 = кап выкл):
+    # максимальный itag даёт гигабайтные потоки, а гуглCDN на глубоких Range
+    # отвечает 503/медленно — пробы теряли различительную силу (все стратегии
+    # одинаково жёлтые; в QUIC канал Range не видит, позицию знает только CDN).
+    # end — вдвое глубже mid, чтобы позиции не совпадали под капом.
+    deep_max="${Z2R_MEDIA_DEEP_MAX_BYTES:-33554432}"
+    case "$deep_max" in ''|*[!0-9]*) deep_max=33554432 ;; esac
+    if [ "$deep_max" -gt 0 ]; then
+        case "$key" in
+            mid) [ "$offset" -gt "$deep_max" ] && offset="$deep_max" ;;
+            end) [ "$offset" -gt $((deep_max * 2)) ] && offset=$((deep_max * 2)) ;;
+        esac
+    fi
     max_off=$((length - count))
     [ "$offset" -gt "$max_off" ] && offset=$max_off
     row=$(z2r_quic_probe "$Z2R_MEDIA_DIR" video "$count" "$offset") \
@@ -833,6 +846,17 @@ z2r_quic_sweep_run() {
     # разные места, внутри прогона честное сравнение стратегий (и повторов).
     local mid_pct=$((25 + (RANDOM % 51))) end_pct=$((87 + (RANDOM % 14)))
     Z2R_QUIC_MID_PCT="$mid_pct" Z2R_QUIC_END_PCT="$end_pct"
+    # Честная приписка: на гигабайтных потоках кап глубины срезает позиции
+    # mid/end (см. z2r_quic_check) — «середина 69%» уже не доезжает до 69%.
+    local deep_note="" deep_max="${Z2R_MEDIA_DEEP_MAX_BYTES:-33554432}" vlen=0 _vrest=""
+    case "$deep_max" in ''|*[!0-9]*) deep_max=33554432 ;; esac
+    if [ "$deep_max" -gt 0 ] && [ -s "$Z2R_MEDIA_DIR/video.params" ]; then
+        IFS='|' read -r vlen _vrest < "$Z2R_MEDIA_DIR/video.params" 2>/dev/null || vlen=0
+        case "$vlen" in ''|*[!0-9]*) vlen=0 ;; esac
+        # mid зажимается, когда максимум 75% длины выходит за кап (vlen > 4/3 капа)
+        [ "$vlen" -gt $((deep_max * 4 / 3)) ] && \
+            deep_note="; глубина сер./кон. ограничена $((deep_max / 1048576))/$((deep_max / 524288)) МиБ"
+    fi
 
     local green_list="" warn_list="" green_stats="" warn_stats=""
     local n_green=0 n_warn=0 n_unknown=0 n_held=0
@@ -840,7 +864,7 @@ z2r_quic_sweep_run() {
     local interrupted_flag=0 svc_was_running=0 prev
     prev="$(orch_locked_state_get 5 udp)"
 
-    echo -e "${cyan}QUIC-перебор: стратегии 1-${max} (${max} шт., примерно $((max * (settle_sec + rounds * 5 * (5 + attempt_pause) + pause_sec))) сек, 5 проб на стратегию: 3 куска от начала + случайная середина (${mid_pct}%) + случайный конец (${end_pct}%)${rounds_txt}, паузы ${settle_sec}/${pause_sec} сек). Ctrl+C - прервать.${plain}"
+    echo -e "${cyan}QUIC-перебор: стратегии 1-${max} (${max} шт., примерно $((max * (settle_sec + rounds * 5 * (5 + attempt_pause) + pause_sec))) сек, 5 проб на стратегию: 3 куска от начала + случайная середина (${mid_pct}%) + случайный конец (${end_pct}%)${deep_note}${rounds_txt}, паузы ${settle_sec}/${pause_sec} сек). Ctrl+C - прервать.${plain}"
     local had_e=0
     case "$-" in *e*) had_e=1 ;; esac
     set +e
