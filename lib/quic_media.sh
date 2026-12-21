@@ -404,13 +404,16 @@ z2r_quic_check() {
         offset=$((offset + (RANDOM % (2 * span + 1)) - span))
     fi
     [ "$offset" -lt 0 ] && offset=0
-    # Глубина mid/end ограничена (Z2R_MEDIA_DEEP_MAX_BYTES, 0 = кап выкл):
-    # максимальный itag даёт гигабайтные потоки, а гуглCDN на глубоких Range
-    # отвечает 503/медленно — пробы теряли различительную силу (все стратегии
-    # одинаково жёлтые; в QUIC канал Range не видит, позицию знает только CDN).
-    # end — вдвое глубже mid, чтобы позиции не совпадали под капом.
-    deep_max="${Z2R_MEDIA_DEEP_MAX_BYTES:-33554432}"
-    case "$deep_max" in ''|*[!0-9]*) deep_max=33554432 ;; esac
+    # Глубина mid/end ограничена (Z2R_MEDIA_DEEP_MAX_BYTES, 0 = кап выкл).
+    # Живые измерения 12.21 (URL VISIONOS, поток 12.6 ГБ, TCP и QUIC ОДИНАКОВО):
+    # подписанный URL обслуживает только первые ~16-24 МиБ — сегментная схема
+    # выдачи; дальше 503 (24-48 МиБ), с ~64 МиБ 403. Сессия/счётчик запросов
+    # ни при чём (после 13+ запросов низкие смещения стабильно 206). Все
+    # стратегии одинаково жёлтые — позицию знает только CDN, не канал.
+    # 8 МиБ = mid, 16 МиБ = end — проверенная зелёная зона; end вдвое глубже
+    # mid, чтобы позиции не совпадали под капом.
+    deep_max="${Z2R_MEDIA_DEEP_MAX_BYTES:-8388608}"
+    case "$deep_max" in ''|*[!0-9]*) deep_max=8388608 ;; esac
     if [ "$deep_max" -gt 0 ]; then
         case "$key" in
             mid) [ "$offset" -gt "$deep_max" ] && offset="$deep_max" ;;
@@ -848,8 +851,8 @@ z2r_quic_sweep_run() {
     Z2R_QUIC_MID_PCT="$mid_pct" Z2R_QUIC_END_PCT="$end_pct"
     # Честная приписка: на гигабайтных потоках кап глубины срезает позиции
     # mid/end (см. z2r_quic_check) — «середина 69%» уже не доезжает до 69%.
-    local deep_note="" deep_max="${Z2R_MEDIA_DEEP_MAX_BYTES:-33554432}" vlen=0 _vrest=""
-    case "$deep_max" in ''|*[!0-9]*) deep_max=33554432 ;; esac
+    local deep_note="" deep_max="${Z2R_MEDIA_DEEP_MAX_BYTES:-8388608}" vlen=0 _vrest=""
+    case "$deep_max" in ''|*[!0-9]*) deep_max=8388608 ;; esac
     if [ "$deep_max" -gt 0 ] && [ -s "$Z2R_MEDIA_DIR/video.params" ]; then
         IFS='|' read -r vlen _vrest < "$Z2R_MEDIA_DIR/video.params" 2>/dev/null || vlen=0
         case "$vlen" in ''|*[!0-9]*) vlen=0 ;; esac
