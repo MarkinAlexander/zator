@@ -2,6 +2,16 @@
 
 set -e
 
+Z2R_TUI_MODE=0
+if [ "${1:-}" = --tui ]; then
+  if [ "$#" -ne 1 ] || [ ! -t 0 ] || [ ! -t 1 ] || [ -z "${TERM:-}" ] || [ "$TERM" = dumb ]; then
+    printf '%s\n' 'TUI: нужен интерактивный терминал и запуск без дополнительных аргументов. Классический интерфейс: z2r.' >&2
+    exit 1
+  fi
+  Z2R_TUI_MODE=1
+  shift
+fi
+
 #Переменная содержащая версию на случай невозможности получить информацию о lastest с github
 DEFAULT_VER="0.8.2"
 
@@ -47,6 +57,19 @@ z2r_github_commit_date() {
     | grep '"date"' | head -n1 | cut -d'"' -f4
 }
 
+# Прямой вход TUI не проходит через z2r; для форков сохраняем выбранный
+# источник, не исполняя z2r.conf как shell-файл.
+if [ "$Z2R_TUI_MODE" = 1 ] && [ -z "${Z2R_PROJECT_RAW_BASE:-}" ] && [ -r "${Z2R_CONF:-/opt/z2r.conf}" ]; then
+  while IFS='=' read -r z2r_key z2r_value; do
+    z2r_value=${z2r_value%$'\r'}
+    case "$z2r_key:$z2r_value" in
+      RAW_URL:http://*|RAW_URL:https://*)
+        [[ $z2r_value == *[[:space:]]* ]] || Z2R_PROJECT_RAW_BASE=$z2r_value ;;
+      BRANCH:*)
+        [[ $z2r_value == *[[:space:]]* ]] || Z2R_BRANCH=${Z2R_BRANCH:-$z2r_value} ;;
+    esac
+  done < "${Z2R_CONF:-/opt/z2r.conf}"
+fi
 Z2R_BRANCH="${Z2R_BRANCH:-zator}"
 Z2R_PROJECT_RAW_BASE="${Z2R_PROJECT_RAW_BASE:-https://raw.githubusercontent.com/AloofLibra/zator/${Z2R_BRANCH}}"
 # Зеркала — ТОЛЬКО явным заданием env (по умолчанию выключены): прежнее
@@ -61,7 +84,7 @@ ZAPRET2_FORK_RELEASE_BASE="${ZAPRET2_FORK_RELEASE_BASE:-https://github.com/Marki
 ZAPRET2_RELEASE_MIRROR_BASE="${ZAPRET2_RELEASE_MIRROR_BASE:-}"
 ZAPRET2_YANDEX_0952="${ZAPRET2_YANDEX_0952:-https://disk.yandex.ru/d/M26CLc7XCEV_og}"
 ZAPRET2_YANDEX_0952_OPENWRT="${ZAPRET2_YANDEX_0952_OPENWRT:-https://disk.yandex.ru/d/ER1R2TNw8f7KYA}"
-Z2R_LIB_FILES="ui.sh provider.sh telemetry.sh recommendations.sh googlevideo_ips.sh netcheck.sh youtube_media.sh quic_media.sh premium.sh strategies.sh supersweep.sh supersweep_probe.sh supersweep_transport.sh submenus.sh actions.sh config.sh orchestra_state.sh custom_strategies.sh custom_blobs.sh"
+Z2R_LIB_FILES="ui.sh provider.sh telemetry.sh recommendations.sh googlevideo_ips.sh netcheck.sh youtube_media.sh quic_media.sh premium.sh strategies.sh supersweep.sh supersweep_probe.sh supersweep_transport.sh submenus.sh actions.sh config.sh orchestra_state.sh custom_strategies.sh custom_blobs.sh tui.sh"
 
 # Release assets are separate from the deploy tar so each router stores only
 # its own static binary. This is optional: the central Googlevideo feed works
@@ -383,7 +406,8 @@ z2r_migrate_to_zator() {
   return 0
 }
 
-z2r_migrate_to_zator
+# Классический bootstrap по-прежнему переносит старую раскладку.
+if [ "$Z2R_TUI_MODE" = 0 ]; then z2r_migrate_to_zator; fi
 
 # Проверяем наличие всех нужных lib-файлов, иначе запускаем внешний скрипт
 missing_libs=0
@@ -397,11 +421,31 @@ fi
 for lib in $Z2R_LIB_FILES; do
   if [ ! -f "$LIB_DIR/$lib" ]; then
     # Старый bootstrap не знает необязательные media-модули: CLI должен открыть fallback.
-    case "$lib" in youtube_media.sh|quic_media.sh) continue ;; esac
+    case "$lib" in youtube_media.sh|quic_media.sh|tui.sh) continue ;; esac
     missing_libs=1
     break
   fi
 done
+
+if [ "$Z2R_TUI_MODE" = 1 ]; then
+  if [ "$missing_libs" -ne 0 ] || [ ! -r "$LIB_DIR/tui.sh" ] || [ ! -f "$ZAPRET2_ROOT/config" ]; then
+    printf '%s\n' 'TUI: нужна установленная версия Zator с lib/tui.sh. Установите или обновите Zator командой z2r.' >&2
+    exit 1
+  fi
+  source "$LIB_DIR/tui.sh"
+  if ! tui_ensure_stty; then
+    printf '%s\n' 'TUI: не удалось установить stty. Классический интерфейс: z2r.' >&2
+    exit 1
+  fi
+  if ! tui_can_start; then
+    printf '%s\n' 'TUI: не удалось настроить терминал. Классический интерфейс: z2r.' >&2
+    exit 1
+  fi
+  if ! tui_lock; then
+    printf '%s\n' 'TUI: другая сессия уже открыта или каталог Zator недоступен для записи.' >&2
+    exit 1
+  fi
+fi
 
 if [ "$missing_libs" -ne 0 ]; then
   echo "Не найдены нужные файлы в $LIB_DIR. Запускаю внешний z2r..."
@@ -773,8 +817,9 @@ strategy_validator_remove_service() {
   esac
 }
 
-# Проверяем locked.lua, при отсутствии пробуем скачать из репозитория
-if [ -f "$ZAPRET2_ROOT/config" ]; then
+# Классический запуск также восстанавливает недостающие Lua-файлы.
+# TUI показывает установленное состояние без сетевого ремонта при входе.
+if [ "$Z2R_TUI_MODE" = 0 ] && [ -f "$ZAPRET2_ROOT/config" ]; then
   if [ ! -s "$ORCH_LUA_LOCKED" ]; then
     echo "Не найден locked.lua. Пытаюсь скачать из репозитория..."
     locked_lua_update_from_repo || true
@@ -2372,32 +2417,36 @@ webui_remove() {
   echo -e "${green}Web UI удалён.${plain}"
 }
 
+_webui_submenu_draw() {
+  echo -e "${cyan}--- Web UI ---${plain}"
+  echo -e "${yellow}Состояние: ${plain}${status_line}"
+  webui_status_human "$status_line"
+  echo ""
+  submenu_item "1" "Установить/переустановить Web UI"
+  submenu_item "2" "Показать статус и URL"
+  if [ "$webui_running" = "1" ]; then
+    submenu_item "3" "Перезапустить Web UI"
+    submenu_item "4" "Удалить Web UI"
+    submenu_item "5" "Диагностика Web UI"
+  else
+    submenu_item "3" "Удалить Web UI"
+    submenu_item "4" "Диагностика Web UI"
+  fi
+  submenu_item "0" "Назад"
+  echo ""
+}
+
 webui_submenu() {
   local status_line webui_running
   while true; do
-    clear -x
+    [ "${Z2R_TUI_MODE:-0}" = 1 ] || clear -x
     status_line="$(webui_status_text)"
     webui_running=0
     case "$status_line" in
       running:*) webui_running=1 ;;
     esac
-    echo -e "${cyan}--- Web UI ---${plain}"
-    echo -e "${yellow}Состояние: ${plain}${status_line}"
-    webui_status_human "$status_line"
-    echo ""
-    submenu_item "1" "Установить/переустановить Web UI"
-    submenu_item "2" "Показать статус и URL"
-    if [ "$webui_running" = "1" ]; then
-      submenu_item "3" "Перезапустить Web UI"
-      submenu_item "4" "Удалить Web UI"
-      submenu_item "5" "Диагностика Web UI"
-    else
-      submenu_item "3" "Удалить Web UI"
-      submenu_item "4" "Диагностика Web UI"
-    fi
-    submenu_item "0" "Назад"
-    echo ""
-    read -re -p "Ваш выбор: " webui_answer || webui_answer=""
+    ui_menu_read "Web UI" _webui_submenu_draw "${webui_answer:-}" '' '0'
+    webui_answer=$MENU_ANSWER
     case "$webui_answer" in
       "1")
         # Обновление существующей панели — из релизного архива webui (сверка
@@ -2480,79 +2529,176 @@ z2r_err_journal() {
   grep -v '^seccomp:' "${1:--}" 2>/dev/null | grep -viE "$ignored"
 }
 
+z2r_show_error_journal() {
+  echo "--- Ошибки nfqws2 (последний запуск) ---"
+  if [ -s /tmp/nfqws2_1.err ] && z2r_err_journal /tmp/nfqws2_1.err | grep -q .; then
+    z2r_err_journal /tmp/nfqws2_1.err
+  elif command -v logread >/dev/null 2>&1 \
+    && logread 2>/dev/null | grep -i 'nfqws2' | grep -v 'seccomp:' | grep -viE 'rawsend: sendto.*(network.*unreachable|message too large)' | z2r_err_journal | grep -q .; then
+    logread 2>/dev/null | grep -i 'nfqws2' | grep -v 'seccomp:' | grep -viE 'rawsend: sendto.*(network.*unreachable|message too large)' | z2r_err_journal | tail -20
+    echo ""
+    echo -e "${yellow}Источник: syslog (logread), последние 20 строк.${plain}"
+  else
+    echo -e "${green}Ошибок нет: конфиг обработан без замечаний.${plain}"
+    command -v logread >/dev/null 2>&1 && echo -e "${yellow}Если проблемы точно есть, а здесь пусто — обновите zapret2 ещё раз (wrt_fixes включает журнал ошибок).${plain}"
+  fi
+  # Лог watchdog лежит в root-owned /opt/zator (не в world-writable /tmp):
+  # локальный пользователь не может подложить туда симлинк
+  if [ -s "$ZATOR_ROOT/z2r_lib/zapret2-watchdog.log" ] && grep -aqE '^[0-9]{4}-' "$ZATOR_ROOT/z2r_lib/zapret2-watchdog.log" 2>/dev/null; then
+    echo ""
+    echo "--- События watchdog (падения/перезапуски zapret2) ---"
+    grep -aE '^[0-9]{4}-' "$ZATOR_ROOT/z2r_lib/zapret2-watchdog.log" | tail -15
+    echo ""
+    echo -e "${yellow}Источник: $ZATOR_ROOT/z2r_lib/zapret2-watchdog.log, последние 15 событий. Если пусто — watchdog не установлен или ещё ничего не ловил.${plain}"
+  fi
+}
+
 get_menu() {
-    TITLE_MENU_LINE=""
-    if [[ -s "$PREMIUM_TITLE_FILE" ]]; then
-      TITLE_MENU_LINE="\n${pink}Титул:${plain} $(cat "$PREMIUM_TITLE_FILE")${yellow}\n"
+    local main_intro main_items main_title tui_main_last='' tui_summary tui_platform='' tui_mascot tui_release
+    local strategies_status='' fallback_tls fallback_http menu_service_state menu_service_color
+    local _cfg_file stamp stamp_at=-5 menu_file menu_bin menu_path_bin='' menu_path_at=-5
+    local group meta refresh
+    local -A menu_stamp=() menu_previous=()
+    local tui_main_stats_at=-5 stats_epoch=''
+    local -a menu_files=()
+    local tui_confirm_all='Вы действительно хотите удалить zator и zapret2?'
+    local tui_confirm_one='Вы действительно хотите удалить zapret2?'
+    if [ "$Z2R_TUI_MODE" = 1 ]; then
+      provider_init_once local
+    else
+      provider_init_once
+      init_telemetry
     fi
-    provider_init_once
-    init_telemetry
     # Подсказки загружаются лениво при подборе стратегии, не тормозят главное меню.
   while true; do
-  	local strategies_status
-    strategies_status=$(get_orchestra_locks_info) || strategies_status=""
-    local _cfg_file
-    _cfg_file="$(config_get_file 2>/dev/null)" || _cfg_file=""
-    menu_config_snapshot "$_cfg_file"
-    if type platform_summary_text >/dev/null 2>&1; then
-      MENU_PLATFORM="$(platform_summary_text)" || MENU_PLATFORM="неизвестно"
-      MENU_UPTIME="$(platform_uptime_text)" || MENU_UPTIME="неизвестно"
-      MENU_RAM="$(platform_ram_text)" || MENU_RAM="неизвестно"
-    else
-      MENU_PLATFORM="неизвестно"
-      MENU_UPTIME="неизвестно"
-      MENU_RAM="неизвестно"
+    if [[ "$Z2R_TUI_MODE" == 1 ]]; then
+      # Один stat на снимок отображения: inode + ctime/mtime (включая доли
+      # секунды, если доступны). При отсутствии stat перестраиваем снимок.
+      menu_files=()
+      menu_bin="$ZAPRET2_ROOT/nfq2/nfqws2"
+      if [[ ! -x $menu_bin ]]; then
+        if (( SECONDS - menu_path_at >= 5 )) || [[ ${tui_console_epoch:-0} != "$stats_epoch" ]]; then
+          menu_path_bin=$(command -v nfqws2) || menu_path_bin=''
+          menu_path_at=$SECONDS
+        fi
+        menu_bin=$menu_path_bin
+      fi
+      for menu_file in "$ZAPRET2_ROOT/config" "$ZAPRET2_ROOT/config.default" "$menu_bin" \
+          "$ORCH_LOCK_FILE" "$ORCH_DIR/locked.manual.tsv" /tmp/nfqws2_1.err \
+          "${DEPLOY_VERSION_FILE:-}" "${DEPLOY_LATEST_FILE:-}" "${DEPLOY_CACHE_DIR:-}/sources.env" \
+          "$ZATOR_ROOT/webui/run-webui.sh"; do
+        [[ ! -e $menu_file ]] || menu_files+=("$menu_file")
+      done
+      stamp=''
+      if (( ${#menu_files[@]} )); then
+        stamp=$(stat -L -c '%n|%d:%i:%s:%y:%z' -- "${menu_files[@]}" 2>/dev/null) || stamp=''
+      fi
     fi
-    MENU_ZATOR_DATE="неизвестно"
-    MENU_WEBUI_DATE="неизвестно"
-    MENU_DEPLOY_NOTICE=""
-    MENU_ZAPRET2_LINE=""
-    MENU_ZAPRET2_VER="$(zapret2_version_short)" || MENU_ZAPRET2_VER=""
-    if [ -n "$MENU_ZAPRET2_VER" ]; then
-      MENU_ZAPRET2_LINE="zapret2 (nfqws2): ${plain}${MENU_ZAPRET2_VER}${yellow}
-"
+    refresh=0
+    # TTL страхует ФС/stat без дробных меток, а epoch — возврат из legacy.
+    if [[ -z ${stamp:-} || ${tui_console_epoch:-0} != "$stats_epoch" ]] || (( SECONDS - stamp_at >= 5 )); then
+      refresh=1; stamp_at=$SECONDS
     fi
-    if type deploy_menu_header >/dev/null 2>&1; then
-      deploy_menu_header
+    menu_stamp=()
+    while IFS='|' read -r menu_file meta; do
+      [[ -n $meta ]] || continue
+      case $menu_file in
+        "$ZAPRET2_ROOT/config") group=config ;;
+        "$ZAPRET2_ROOT/config.default") group=default ;;
+        "$ORCH_LOCK_FILE"|"$ORCH_DIR/locked.manual.tsv") group=locks ;;
+        "$menu_bin") group=bin ;;
+        /tmp/nfqws2_1.err) group=err ;;
+        *) group=deploy ;;
+      esac
+      menu_stamp[$group]+="$menu_file|$meta"$'\n'
+    done <<< "${stamp:-}"
+    if (( refresh )) || [[ ${menu_stamp[locks]:-} != "${menu_previous[locks]:-}" ]]; then
+      get_orchestra_locks_info strategies_status
+      fallback_tls=$(fallback_strategy_text)
+      fallback_http=$(fallback_http_strategy_text)
     fi
-    MENU_ERR_LINE=""
-    MENU_ERR_STATE=""
-    if [ -s /tmp/nfqws2_1.err ] && z2r_err_journal /tmp/nfqws2_1.err | grep -q .; then
-      MENU_ERR_N="$(z2r_err_journal /tmp/nfqws2_1.err | grep -c .)"
-      MENU_ERR_LINE="${red}Ошибки nfqws2: ${MENU_ERR_N} — посмотрите п.666 меню${yellow}
-"
-      MENU_ERR_STATE="${red} (ошибок: ${MENU_ERR_N})${yellow}"
-    fi
-    # WAN-порт из config рядом с платформой: IFACE_WAN прописан установщиком
-    # на Keenetic; на OpenWRT/VPS эталонная строка закомментирована и строка
-    # в шапке не появляется (config_get_iface_wan читает только раскомментированное)
-    MENU_WAN_LINE=""
-    if type config_get_iface_wan >/dev/null 2>&1; then
-      MENU_WAN_VAL="$(config_get_iface_wan 2>/dev/null || true)"
-      if [ -n "$MENU_WAN_VAL" ]; then
+    if (( refresh )) || [[ ${menu_stamp[config]:-} != "${menu_previous[config]:-}" || ${menu_stamp[default]:-} != "${menu_previous[default]:-}" ]]; then
+      _cfg_file="$(config_get_file 2>/dev/null)" || _cfg_file=""
+      menu_config_snapshot "$_cfg_file"
+      MENU_WAN_LINE=""
+      if [[ -n $MENU_WAN_VAL ]]; then
         MENU_WAN_LINE="WAN-порт: ${plain}${MENU_WAN_VAL}${yellow}
 "
       fi
     fi
-	TITLE_MENU_LINE=""
-    if [[ -s "$PREMIUM_TITLE_FILE" ]]; then
-      TITLE_MENU_LINE="\n${pink}Титул:${plain} $(cat "$PREMIUM_TITLE_FILE")${yellow}\n"
+    if type platform_summary_text >/dev/null 2>&1; then
+      # Модель и прошивка не меняются при переходах по меню. Остальные
+      # данные по-прежнему перечитываем после действий и обновлений.
+      if [[ "$Z2R_TUI_MODE" == 1 && -n $tui_platform ]]; then
+        MENU_PLATFORM=$tui_platform
+      else
+        MENU_PLATFORM="$(platform_summary_text)" || MENU_PLATFORM="неизвестно"
+        tui_platform=$MENU_PLATFORM
+      fi
+    else
+      MENU_PLATFORM="неизвестно"
     fi
-    clear -x
-    echo -e "${cyan}========================================${plain}"
-    echo -e "${Fcyan}            zeefeer4rocket             ${plain}"
-    echo -e "${Fgreen}         z2r - zapret2 Manager          ${plain}"
-    echo -e "${cyan}========================================${plain}"
-    echo ""
-    
-    echo -e "
+    if (( refresh )) || [[ ${menu_stamp[config]:-} != "${menu_previous[config]:-}" || ${menu_stamp[default]:-} != "${menu_previous[default]:-}" || ${menu_stamp[deploy]:-} != "${menu_previous[deploy]:-}" ]]; then
+      MENU_ZATOR_DATE="неизвестно"
+      MENU_WEBUI_DATE="неизвестно"
+      MENU_DEPLOY_NOTICE=""
+      if type deploy_menu_header >/dev/null 2>&1; then deploy_menu_header; fi
+    fi
+    if (( refresh )) || [[ ${menu_stamp[bin]:-} != "${menu_previous[bin]:-}" ]]; then
+      MENU_ZAPRET2_LINE=""
+      if [[ "$Z2R_TUI_MODE" == 1 ]]; then
+        MENU_ZAPRET2_VER="$(zapret2_version_short "$menu_bin")" || MENU_ZAPRET2_VER=""
+      else
+        MENU_ZAPRET2_VER="$(zapret2_version_short)" || MENU_ZAPRET2_VER=""
+      fi
+      if [ -n "$MENU_ZAPRET2_VER" ]; then
+        MENU_ZAPRET2_LINE="zapret2 (nfqws2): ${plain}${MENU_ZAPRET2_VER}${yellow}
+"
+      fi
+    fi
+    if (( refresh )) || [[ ${menu_stamp[err]:-} != "${menu_previous[err]:-}" ]]; then
+      MENU_ERR_LINE=""
+      MENU_ERR_STATE=""
+      if [ -s /tmp/nfqws2_1.err ] && MENU_ERR_N="$(z2r_err_journal /tmp/nfqws2_1.err | grep -c .)"; then
+        MENU_ERR_LINE="${red}Ошибки nfqws2: ${MENU_ERR_N} — посмотрите п.666 меню${yellow}
+"
+        MENU_ERR_STATE="${red} (ошибок: ${MENU_ERR_N})${yellow}"
+      fi
+    fi
+    for group in config default locks bin err deploy; do menu_previous[$group]=${menu_stamp[$group]:-}; done
+    if [[ "$Z2R_TUI_MODE" == 0 || ${tui_console_epoch:-0} != "$stats_epoch" ]] || (( SECONDS - tui_main_stats_at >= 5 )); then
+      stats_epoch=${tui_console_epoch:-0}; tui_main_stats_at=$SECONDS
+      MENU_UPTIME="$(platform_uptime_text)" || MENU_UPTIME="неизвестно"
+      MENU_RAM="$(platform_ram_text)" || MENU_RAM="неизвестно"
+      if pidof nfqws2 >/dev/null; then menu_service_state=запущен; else menu_service_state=остановлен; fi
+    fi
+    if [[ $menu_service_state == запущен ]]; then
+      menu_service_color="${green}Запущен"
+    else
+      menu_service_color="${red}Остановлен"
+    fi
+    TITLE_MENU_LINE="" main_title=""
+    if [[ -s "$PREMIUM_TITLE_FILE" ]]; then
+      IFS= read -r main_title < "$PREMIUM_TITLE_FILE" || true
+      TITLE_MENU_LINE="\n${pink}Титул:${plain} ${main_title}${yellow}\n"
+    fi
+    if [ "$Z2R_TUI_MODE" = 0 ]; then
+      clear -x
+      echo -e "${cyan}========================================${plain}"
+      echo -e "${Fcyan}            zeefeer4rocket             ${plain}"
+      echo -e "${Fgreen}         z2r - zapret2 Manager          ${plain}"
+      echo -e "${cyan}========================================${plain}"
+      echo ""
+    fi
+    tui_mascot="
 ${Fcyan}+-----------------------------------------------------------------+
 ${Fyellow}     _____     ____ │  ${Fgreen}1 MB / 10 GB${Fyellow}        ${Fpink}⏳${Fyellow}  ETA: КТТС         │
 ${Fyellow}    /      \  |  o |│  [====>          ]                         │
 ${Fyellow}   |        |/ ___\|│     ${Fpink}(_o_)${Fyellow} ---->  ${Fcyan}z a t o r${Fyellow}  <---- ${Fpink}(_o_)${Fyellow}    │
 ${Fyellow}   |_________/      │                                            │
 ${Fyellow}   |_|_| |_|_|      │  ${Fgreen}speed: 0.0001 Mb/s${Fyellow}   stability: возможно  │
-${Fcyan}+-----------------------------------------------------------------+
+${Fcyan}+-----------------------------------------------------------------+"
+    main_intro="$tui_mascot
 ${plain}
 ${green}Я черепашка Дейв. И я медленный.${yellow}
 ${green}Прямо как твой интернет.${yellow}
@@ -2563,11 +2709,11 @@ RAM: ${plain}${MENU_RAM}${yellow}
 Версия config файла от: ${plain}${MENU_CONFIG_DATE}${yellow}
 zator${MENU_ZATOR_VER} от: ${plain}${MENU_ZATOR_DATE}${yellow}${MENU_WEBUI_PART}
 ${MENU_ZAPRET2_LINE}${MENU_DEPLOY_NOTICE}${MENU_ERR_LINE}${TITLE_MENU_LINE}
-${green}Выберите необходимое действие:${yellow}
-${Fcyan}0.${yellow} Выход
+${green}Выберите необходимое действие:${yellow}"
+    main_items="${Fcyan}0.${yellow} Выход
 ${Fcyan}01.${yellow} Проверить доступность сервисов (Тест не точен)
-${Fcyan}1.${yellow} Фиксация стратегии профиля/безразборного блока. Текущие: ${plain}[ ${strategies_status} ]${yellow} (fallback TLS: ${plain}[$(fallback_strategy_text)]${yellow}, HTTP: ${plain}[$(fallback_http_strategy_text)]${yellow})
-${Fcyan}2.${yellow} Стоп/старт zapret2, ${Fcyan}22${yellow} - рестарт (сейчас: $(pidof nfqws2 >/dev/null && echo "${green}Запущен${yellow}" || echo "${red}Остановлен${yellow}"))
+${Fcyan}1.${yellow} Фиксация стратегии профиля/безразборного блока. Текущие: ${plain}[ ${strategies_status} ]${yellow} (fallback TLS: ${plain}[$fallback_tls]${yellow}, HTTP: ${plain}[$fallback_http]${yellow})
+${Fcyan}2.${yellow} Стоп/старт zapret2, ${Fcyan}22${yellow} - рестарт (сейчас: ${menu_service_color}${yellow})
 ${Fcyan}3.${yellow} Запуск blockcheck2 и сохранение SUMMARY
 ${Fcyan}4.${yellow} Удаление zator и zapret2, ${Fcyan} 44.${yellow} Удаление zapret2
 ${Fcyan}5.${yellow} Обновление zator и zapret2 (релизы, стратегии, листы)
@@ -2589,11 +2735,32 @@ ${Fcyan}21.${yellow} Управление бэкапами (создание/в�
 ${Fcyan}23.${yellow} Client scopes (Beta): разные стратегии разным устройствам по IP. Сейчас: ${plain}[${MENU_CLIENT_SCOPE}]${yellow}
 ${Fcyan}666.${yellow} Ошибки nfqws2 — журнал последнего запуска${MENU_ERR_STATE}
 ${Fcyan}777.${yellow} Активировать zeefeer premium (Нажимать только Valery ProD, avg97, Xoz, GeGunT, blagodarenya, mikhyan, Xoz, andric62, Whoze, Necronicle, Andrei_5288515371, Nomand, Dina_turat, Nergalss, Александру, АлександруП, vecheromholodno, ЕвгениюГ, Dyadyabo, skuwakin, izzzgoy, Grigaraz, Reconnaissance, comandante1928, umad, rudnev2028, rutakote, railwayfx, vtokarev1604, Grigaraz, a40letbezurojaya и subzeero452 и остальным поддержавшим проект. Но если очень хочется - можно нажать и другим)${plain}"
-	echo -e "${Bred}${Fplain}17. Не знаешь, с чего начать? Есть проблемы? Жми сюда!${plain}"
-	if [[ -f "$PREMIUM_FLAG" ]]; then
-      echo -e "${red}999. Секретный пункт. Нажимать на свой страх и риск${plain}"
+    main_items+=$'\n'"${Bred}${Fplain}17. Не знаешь, с чего начать? Есть проблемы? Жми сюда!${plain}"
+    if [[ -f "$PREMIUM_FLAG" ]]; then
+      main_items+=$'\n'"${red}999. Секретный пункт. Нажимать на свой страх и риск${plain}"
     fi
-  read -re -p "" answer_menu || answer_menu=0
+    if [ "$Z2R_TUI_MODE" = 1 ]; then
+      tui_release=${MENU_ZATOR_VERSION:-}
+      case $tui_release in ''|unknown|branch) tui_release=$MENU_ZATOR_DATE ;; esac
+      tui_summary="zapret2: $menu_service_state | ${MENU_PLATFORM}
+Версия zator: ${tui_release}
+Версия config: ${MENU_CONFIG_DATE}
+Аптайм: ${MENU_UPTIME}
+RAM: ${MENU_RAM}
+CPU: -
+Движок: ${MENU_ZAPRET2_VER:-нет данных}
+Авторотация: ${MENU_AUTO_MODE}
+Профили: ${strategies_status}"
+      printf -v tui_summary '%b\n%s\n%s\n%s\n%b' "$tui_summary" "Город/провайдер: $PROVIDER_MENU" \
+        "${MENU_WAN_VAL:+WAN-порт: $MENU_WAN_VAL}" "${main_title:+Титул: $main_title}" "$MENU_DEPLOY_NOTICE$MENU_ERR_LINE"
+      printf -v tui_mascot '%b' "$tui_mascot"
+      tui_select 'Главное меню' "$(printf '%b' "$main_items")" "$tui_summary" "$tui_main_last" '22 44' '' "$tui_mascot" '1 5 6 9 11 14 15 16 17 19 20 21 666' || exit 1
+      answer_menu=$TUI_ANSWER
+      tui_main_last=$answer_menu
+    else
+      echo -e "$main_intro"$'\n'"$main_items"
+      read -re -p "" answer_menu || answer_menu=0
+    fi
     case "$answer_menu" in
   "0")
     echo "Выход выполнен"
@@ -2639,7 +2806,7 @@ ${Fcyan}777.${yellow} Активировать zeefeer premium (Нажимать
 
   "4")
     echo -e "${yellow}Внимание! Это приведёт к полному удалению zator и zapret2.${plain}"
-    read -re -p $'\033[33mВы действительно хотите удалить zator и zapret2? Введите 5 - подтвердить удаление, 0 - отмена: \033[0m' del_confirm || del_confirm=""
+    ui_delete_confirm "$tui_confirm_all"
     case "$del_confirm" in
       "5")
         backup_helper_ask_and_create
@@ -2658,7 +2825,7 @@ ${Fcyan}777.${yellow} Активировать zeefeer premium (Нажимать
 
   "44")
     echo -e "${yellow}Внимание! Это удалит только zapret2 (каталог zator и его данные, включая Web-панель, останутся).${plain}"
-    read -re -p $'\033[33mВы действительно хотите удалить zapret2? Введите 5 - подтвердить удаление, 0 - отмена: \033[0m' del_confirm || del_confirm=""
+    ui_delete_confirm "$tui_confirm_one"
     case "$del_confirm" in
       "5")
         backup_helper_ask_and_create
@@ -2683,6 +2850,7 @@ ${Fcyan}777.${yellow} Активировать zeefeer premium (Нажимать
     if type deploy_update_menu >/dev/null 2>&1; then
       deploy_update_menu
     else
+      if [[ ${Z2R_TUI_MODE:-0} == 1 ]]; then tui_restore; fi
       echo -e "${yellow}Обновление из релизов недоступно: нет lib/deploy.sh (обновитесь через лаунчер z2r). Прежнее поведение:${plain}"
       backup_helper_ask_and_create
       # Сетевые сбои не должны ронять меню (set -e): модули не критичны,
@@ -2793,28 +2961,12 @@ ${Fcyan}777.${yellow} Активировать zeefeer premium (Нажимать
     ;;
 
   "666")
-    echo "--- Ошибки nfqws2 (последний запуск) ---"
-    if [ -s /tmp/nfqws2_1.err ] && z2r_err_journal /tmp/nfqws2_1.err | grep -q .; then
-      z2r_err_journal /tmp/nfqws2_1.err
-    elif command -v logread >/dev/null 2>&1 \
-      && logread 2>/dev/null | grep -i 'nfqws2' | grep -v 'seccomp:' | grep -viE 'rawsend: sendto.*(network.*unreachable|message too large)' | z2r_err_journal | grep -q .; then
-      logread 2>/dev/null | grep -i 'nfqws2' | grep -v 'seccomp:' | grep -viE 'rawsend: sendto.*(network.*unreachable|message too large)' | z2r_err_journal | tail -20
-      echo ""
-      echo -e "${yellow}Источник: syslog (logread), последние 20 строк.${plain}"
+    if [ "$Z2R_TUI_MODE" = 1 ]; then
+      tui_select 'Ошибки nfqws2 — журнал последнего запуска' '' '' '' '' z2r_show_error_journal '' '0' || true
     else
-      echo -e "${green}Ошибок нет: конфиг обработан без замечаний.${plain}"
-      command -v logread >/dev/null 2>&1 && echo -e "${yellow}Если проблемы точно есть, а здесь пусто — обновите zapret2 ещё раз (wrt_fixes включает журнал ошибок).${plain}"
+      z2r_show_error_journal
+      pause_enter
     fi
-    # Лог watchdog лежит в root-owned /opt/zator (не в world-writable /tmp):
-    # локальный пользователь не может подложить туда симлинк
-    if [ -s "$ZATOR_ROOT/z2r_lib/zapret2-watchdog.log" ] && grep -aqE '^[0-9]{4}-' "$ZATOR_ROOT/z2r_lib/zapret2-watchdog.log" 2>/dev/null; then
-      echo ""
-      echo "--- События watchdog (падения/перезапуски zapret2) ---"
-      grep -aE '^[0-9]{4}-' "$ZATOR_ROOT/z2r_lib/zapret2-watchdog.log" | tail -15
-      echo ""
-      echo -e "${yellow}Источник: $ZATOR_ROOT/z2r_lib/zapret2-watchdog.log, последние 15 событий. Если пусто — watchdog не установлен или ещё ничего не ловил.${plain}"
-    fi
-    pause_enter
     ;;
 
   "777")
@@ -2838,7 +2990,6 @@ esac
 
 #___Само выполнение скрипта начинается тут____
 
-
 detect_os
 if [ "$hardware" = "keenetic" ]; then
   config_keenetic_init_sync || echo -e "${yellow}Не удалось обновить init-скрипт Keenetic из локального payload.${plain}" >&2
@@ -2849,6 +3000,12 @@ case "$OSystem" in
   entware|VPS) WSSIZE_RAMP_FIREWALL="$ZAPRET2_ROOT/init.d/sysv/custom.d/90-z2r-wssize-ramp.sh" ;;
   *) WSSIZE_RAMP_FIREWALL="" ;;
 esac
+# TUI использует установленное состояние. Возврат из главного меню, как и
+# в классическом режиме, означает запрос переустановки из пункта 5.
+if [ "$Z2R_TUI_MODE" = 1 ]; then
+  get_menu
+  tui_restore
+fi
 # Tar updates may not restart zapret2 when its config is unchanged. The
 # launcher runs this freshly deployed z2r.sh immediately after extraction, so
 # start the enabled collector here without restarting nfqws2.
@@ -2899,12 +3056,12 @@ fi
 
 #Выполнение общего для всех ОС кода с ответвлениями под ОС
 #Запрос на установку 3x-ui или аналогов для VPS
-if [[ "$OSystem" == "VPS" ]] && [ ! $1 ]; then
+if [[ "$OSystem" == "VPS" ]] && [ "$Z2R_TUI_MODE" = 0 ] && [ ! $1 ]; then
  get_panel
 fi
 
 #Меню и быстрый запуск подбора стратегии
- if [ -d "$ZATOR_ROOT/extra_strats" ] && [ -f "$ZAPRET2_ROOT/config" ]; then
+ if [ "$Z2R_TUI_MODE" = 0 ] && [ -d "$ZATOR_ROOT/extra_strats" ] && [ -f "$ZAPRET2_ROOT/config" ]; then
 	if [ -z "${1:-}" ] && type z2r_media_offer_jq >/dev/null 2>&1; then
 		z2r_media_offer_jq
 	fi
@@ -2922,6 +3079,7 @@ while true; do
  if [ "$hardware" = "keenetic" ]; then
   opkg install coreutils-sort coreutils-nohup grep gzip ipset iptables xtables-addons_legacy 2>/dev/null || apk add coreutils grep gzip ipset iptables xtables-addons_legacy 2>/dev/null || echo -e "${red}Не удалось доустановить Entware-пакеты (coreutils/grep/ipset/iptables): проверьте доступность bin.entware.net или выполните вручную 'opkg install coreutils-sort coreutils-nohup grep gzip ipset iptables xtables-addons_legacy'. Продолжаю установку.${plain}"
   opkg install kmod_ndms 2>/dev/null || apk add kmod_ndms 2>/dev/null || echo -e "${red}Не удалось установить kmod_ndms. Если у вас не keenetic - игнорируйте.${plain}"
+  insmod /lib/modules/$(uname -r)/ip_set_bitmap_port.ko || true
  elif [ "$hardware" = "merlin" ]; then
   opkg install coreutils-sort coreutils-nohup grep gzip ipset iptables xtables-addons_legacy 2>/dev/null || apk add coreutils grep gzip ipset iptables xtables-addons_legacy 2>/dev/null || echo -e "${red}Не удалось доустановить пакеты (coreutils/grep/ipset/iptables): проверьте доступность репозитория Entware. Продолжаю установку.${plain}"
  fi

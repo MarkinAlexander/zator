@@ -101,16 +101,32 @@ deploy_releases_base() {
 deploy_env_get() {
   # всегда rc=0, отсутствие файла = пустое значение: присваивания без защиты
   # не должны ронять вызывающий скрипт под set -e
-  local file="$1" key="$2" line
-  line="$(grep "^${key}=" "$file" 2>/dev/null | head -n 1)"
-  line=${line#*=}
-  line=${line#\"}
-  printf '%s' "${line%\"}"
+  local file="$1" key="$2" line deploy_value=''
+  # Короткие env-файлы меню: не запускать grep и head на каждое поле.
+  if [ -f "$file" ] && [ -r "$file" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        "$key="*)
+          line=${line#*=}
+          line=${line#\"}
+          deploy_value=${line%\"}
+          break ;;
+      esac
+    done 2>/dev/null < "$file" || :
+  fi
+  # Третий аргумент — имя переменной вызывающего кода: без $(...) и eval.
+  if [ -n "${3:-}" ]; then
+    IFS= read -r "$3" <<EOF
+$deploy_value
+EOF
+  else
+    printf '%s' "$deploy_value"
+  fi
   return 0
 }
 
-deploy_version_field() { deploy_env_get "$DEPLOY_VERSION_FILE" "$1"; }
-deploy_latest_field() { deploy_env_get "$DEPLOY_LATEST_FILE" "$1"; }
+deploy_version_field() { deploy_env_get "$DEPLOY_VERSION_FILE" "$@"; }
+deploy_latest_field() { deploy_env_get "$DEPLOY_LATEST_FILE" "$@"; }
 
 deploy_json_str() {
   sed -n "s/^.*\"$2\": *\"\([^\"]*\)\".*$/\1/p" "$1" | head -n1
@@ -1039,6 +1055,10 @@ deploy_parse_zapret2_tarball_name() {
 
 # Локальный архив zapret2 из /tmp: каноническое имя для ZAPRET2_ARCHIVE_DIR,
 # версия из имени файла, суффикс сборки закрепляет флэвор fork.
+_deploy_local_zapret2_draw() {
+  echo -e "${yellow}Архивы zapret2:${plain}$found"
+}
+
 deploy_local_zapret2_pick() {
   local tar_file ver canon other i=1 found="" pick
   local scan_dir="${Z2R_TMP_DIR:-/tmp}"
@@ -1055,8 +1075,13 @@ $i. ${tar_file##*/}"
     echo -e "${yellow}В ${scan_dir} нет архивов zapret2-v<версия>.tar.gz. Положите архив туда и повторите.${plain}"
     return 1
   fi
-  echo -e "${yellow}Архивы zapret2:${plain}$found"
-  read -re -p "Номер архива (0 - отмена): " pick || pick=""
+  if [ "${Z2R_TUI_MODE:-0}" = 1 ]; then
+    ui_menu_read "Архивы zapret2" _deploy_local_zapret2_draw 0
+    pick=$MENU_ANSWER
+  else
+    _deploy_local_zapret2_draw
+    read -re -p "Номер архива (0 - отмена): " pick || pick=""
+  fi
   if [ "$pick" = "0" ] || ! ui_is_number_in_range "$pick" 1 $((i - 1)); then
     echo -e "${yellow}Отменено.${plain}"
     return 0
@@ -1239,10 +1264,10 @@ deploy_reset_user_files() {
 
 # Переменные для шапки главного меню: даты zator/webui и уведомление об обновлении.
 deploy_menu_header() {
-  MENU_ZATOR_DATE="$(deploy_version_field ZATOR_DATE)"
-  MENU_WEBUI_DATE="$(deploy_version_field WEBUI_DATE)"
-  MENU_ZATOR_VERSION="$(deploy_version_field ZATOR_VERSION)"
-  MENU_DEPLOY_TRACKING="$(deploy_version_field TRACKING)"
+  deploy_version_field ZATOR_DATE MENU_ZATOR_DATE
+  deploy_version_field WEBUI_DATE MENU_WEBUI_DATE
+  deploy_version_field ZATOR_VERSION MENU_ZATOR_VERSION
+  deploy_version_field TRACKING MENU_DEPLOY_TRACKING
   [ -n "$MENU_ZATOR_DATE" ] || MENU_ZATOR_DATE="неизвестно"
   [ -n "$MENU_WEBUI_DATE" ] || MENU_WEBUI_DATE="неизвестно"
   [ -n "$MENU_DEPLOY_TRACKING" ] || MENU_DEPLOY_TRACKING="latest"
@@ -1263,24 +1288,26 @@ deploy_menu_header() {
   MENU_DEPLOY_NOTICE=""
   MENU_DEPLOY_SOURCE=""
   local mirror
-  mirror="$(deploy_env_get "$(deploy_sources_file)" RELEASES_MIRROR)"
+  deploy_env_get "$(deploy_sources_file)" RELEASES_MIRROR mirror
   if [ -n "$mirror" ]; then
     MENU_DEPLOY_SOURCE=", источник: ${plain}зеркало $(printf '%s' "$mirror" | sed 's#^[a-z]*://##; s#/.*##')${yellow}"
   fi
-  local zsha wsha lz lw lrel
-  zsha="$(deploy_version_field ZATOR_SHA)"
-  wsha="$(deploy_version_field WEBUI_SHA)"
-  lz="$(deploy_latest_field LATEST_ZATOR_SHA)"
-  lw="$(deploy_latest_field LATEST_WEBUI_SHA)"
+  local zsha wsha lz lw lrel release_date
+  deploy_version_field ZATOR_SHA zsha
+  deploy_version_field WEBUI_SHA wsha
+  deploy_latest_field LATEST_ZATOR_SHA lz
+  deploy_latest_field LATEST_WEBUI_SHA lw
   # номер релиза, к которому привязан rolling-latest (поле release в
   # latest.json); в старом кэше latest.env его нет — тогда только даты
-  lrel="$(deploy_latest_field LATEST_RELEASE)"
+  deploy_latest_field LATEST_RELEASE lrel
   if [ -n "$lz" ] && [ -n "$zsha" ] && [ "$zsha" != "$lz" ]; then
-    what="zator${lrel:+ $lrel} от $(deploy_latest_field LATEST_ZATOR_DATE)"
+    deploy_latest_field LATEST_ZATOR_DATE release_date
+    what="zator${lrel:+ $lrel} от $release_date"
   fi
   if [ "$has_webui" = 1 ] && [ -n "$lw" ] && [ -n "$wsha" ] && [ "$wsha" != "$lw" ]; then
     [ -n "$what" ] && what="$what, "
-    what="${what}Web-панель от $(deploy_latest_field LATEST_WEBUI_DATE)"
+    deploy_latest_field LATEST_WEBUI_DATE release_date
+    what="${what}Web-панель от $release_date"
   fi
   if [ -n "$what" ]; then
     if [ "$MENU_DEPLOY_TRACKING" != "latest" ]; then
@@ -1304,14 +1331,35 @@ deploy_menu_header() {
 # П.11 подменю обновлений: h3-curl (curl с HTTP/3) для QUIC-проверок видео.
 # Функции z2r_quic_curl_* живут в необязательном quic_media.sh — старый
 # bootstrap мог его не доставить, тогда пункт честно отправляет обновлять zator.
+_deploy_h3curl_menu_draw() {
+  echo -e "${Fcyan}===== h3-curl: curl с HTTP/3 для QUIC-проверок =====${plain}"
+  if [ -n "$arch" ] && [ -x "$dest" ]; then
+    echo -e "Наш бинарник: ${green}установлен${plain} ($dest)"
+  elif [ -n "$arch" ]; then
+    echo -e "Наш бинарник: ${yellow}не установлен${plain} (curl-h3-$arch)"
+  else
+    echo -e "Наш бинарник: ${red}архитектура не определена ($(uname -m 2>/dev/null))${plain}"
+  fi
+  if used="$(z2r_quic_curl_detect 2>/dev/null)"; then
+    echo -e "Для QUIC-проверок будет использован: ${green}$used${plain}"
+  else
+    echo -e "Для QUIC-проверок будет использован: ${red}нет curl с HTTP/3 — проверки видео недоступны${plain}"
+  fi
+  echo ""
+  submenu_item 1 "Установить/обновить (скачать с z2r-curl-h3)"
+  submenu_item 2 "Удалить наш бинарник (QUIC-проверки отключатся, если нет другого curl с HTTP/3)"
+  submenu_item 0 "Назад"
+  echo ""
+}
+
 deploy_h3curl_menu() {
   local answer arch dest used
   while true; do
-    clear -x
-    echo -e "${Fcyan}===== h3-curl: curl с HTTP/3 для QUIC-проверок =====${plain}"
+    [ "${Z2R_TUI_MODE:-0}" = 1 ] || clear -x
     if ! type z2r_quic_curl_detect >/dev/null 2>&1 \
         || ! type z2r_quic_curl_install >/dev/null 2>&1 \
         || ! type z2r_quic_curl_remove >/dev/null 2>&1; then
+      echo -e "${Fcyan}===== h3-curl: curl с HTTP/3 для QUIC-проверок =====${plain}"
       echo -e "${yellow}Модуль quic_media.sh не установлен (старая версия zator).${plain}"
       echo -e "${yellow}Обновите zator: п.5 -> п.2, затем вернитесь сюда.${plain}"
       pause_enter
@@ -1319,24 +1367,8 @@ deploy_h3curl_menu() {
     fi
     arch="$(z2r_quic_curl_arch 2>/dev/null)" || arch=""
     dest="${ZATOR_ROOT:-/opt/zator}/tools/bin/curl-h3-$arch"
-    if [ -n "$arch" ] && [ -x "$dest" ]; then
-      echo -e "Наш бинарник: ${green}установлен${plain} ($dest)"
-    elif [ -n "$arch" ]; then
-      echo -e "Наш бинарник: ${yellow}не установлен${plain} (curl-h3-$arch)"
-    else
-      echo -e "Наш бинарник: ${red}архитектура не определена ($(uname -m 2>/dev/null))${plain}"
-    fi
-    if used="$(z2r_quic_curl_detect 2>/dev/null)"; then
-      echo -e "Для QUIC-проверок будет использован: ${green}$used${plain}"
-    else
-      echo -e "Для QUIC-проверок будет использован: ${red}нет curl с HTTP/3 — проверки видео недоступны${plain}"
-    fi
-    echo ""
-    submenu_item 1 "Установить/обновить (скачать с z2r-curl-h3)"
-    submenu_item 2 "Удалить наш бинарник (QUIC-проверки отключатся, если нет другого curl с HTTP/3)"
-    submenu_item 0 "Назад"
-    echo ""
-    read -re -p "" answer || answer=""
+    ui_menu_read "h3-curl: curl с HTTP/3 для QUIC-проверок" _deploy_h3curl_menu_draw "${answer:-}" ""
+    answer=$MENU_ANSWER
     case "$answer" in
       1)
         if [ -n "$arch" ] && [ -x "$dest" ]; then
@@ -1383,38 +1415,64 @@ deploy_h3curl_menu() {
   done
 }
 
+_deploy_update_menu_draw() {
+  echo -e "${Fcyan}============ Обновление zator и zapret2 ============${plain}"
+  echo -e "zator${MENU_ZATOR_VER} от: ${green}${MENU_ZATOR_DATE}${yellow}${MENU_WEBUI_PART}, режим: ${plain}${MENU_DEPLOY_TRACKING}${yellow}${MENU_DEPLOY_SOURCE}"
+  echo ""
+  submenu_item 1 "Проверить обновления (даты zator/webui: локально vs сервер)"
+  submenu_item 2 "Обновить zator (код, листы, lua; конфиг применится к живому, рестарт zapret2)"
+  submenu_item 3 "Обновить только Web-панель"
+  submenu_item 4 "Выбрать номерной релиз (список с датами; установка закрепляет версию)"
+  submenu_item 5 "Установить из локального tar.gz (по умолчанию ищется в /tmp)"
+  submenu_item 6 "Обновить/переустановить zapret2"
+  submenu_item 7 "Обновить конфиг, стратегии, lua и листы"
+  submenu_item 8 "Сбросить пользовательские файлы к эталону (netrogat и др.)"
+  submenu_item 9 "Проверить целостность установки"
+  submenu_item 10 "Источник обновлений (зеркало или стандартный GitHub)"
+  if type z2r_quic_curl_detect >/dev/null 2>&1; then
+    if z2r_quic_curl_detect >/dev/null 2>&1; then
+      submenu_item 11 "h3-curl для QUIC-проверок (установить/удалить)" "[есть]"
+    else
+      submenu_item 11 "h3-curl для QUIC-проверок (установить/удалить)" "[нет]" 0
+    fi
+  else
+    submenu_item 11 "h3-curl для QUIC-проверок (установить/удалить)"
+  fi
+  submenu_item 0 "Назад в главное меню"
+  echo ""
+}
+
+_deploy_release_pick_draw() {
+  printf '%s\n' "$release_out"
+}
+
+_deploy_local_zator_draw() {
+  echo -e "${yellow}Файлы:${plain}$found"
+}
+
+_deploy_zapret2_source_draw() {
+  echo -e "${yellow}Источник zapret2:${plain}"
+  echo -e "  ${Fcyan}1${plain} — скачать с GitHub (выбор версии)"
+  echo -e "  ${Fcyan}2${plain} — локальный архив из /tmp"
+  echo -e "  ${Fyellow}0${plain} — отмена"
+}
+
 deploy_update_menu() {
   DEPLOY_WANT_REINSTALL=0
   unset ZAPRET2_ARCHIVE_DIR ZAPRET2_VERSION
-  local answer ans tag variant ver tar_file file_num i found rel_num webui_answer pin_answer
+  local answer ans tag variant ver tar_file file_num i found rel_num webui_answer pin_answer release_out
+  answer=""
   while true; do
-    clear -x
-    echo -e "${Fcyan}============ Обновление zator и zapret2 ============${plain}"
-    deploy_menu_header
-    echo -e "zator${MENU_ZATOR_VER} от: ${green}${MENU_ZATOR_DATE}${yellow}${MENU_WEBUI_PART}, режим: ${plain}${MENU_DEPLOY_TRACKING}${yellow}${MENU_DEPLOY_SOURCE}"
-    echo ""
-    submenu_item 1 "Проверить обновления (даты zator/webui: локально vs сервер)"
-    submenu_item 2 "Обновить zator (код, листы, lua; конфиг применится к живому, рестарт zapret2)"
-    submenu_item 3 "Обновить только Web-панель"
-    submenu_item 4 "Выбрать номерной релиз (список с датами; установка закрепляет версию)"
-    submenu_item 5 "Установить из локального tar.gz (по умолчанию ищется в /tmp)"
-    submenu_item 6 "Обновить/переустановить zapret2"
-    submenu_item 7 "Обновить конфиг, стратегии, lua и листы"
-    submenu_item 8 "Сбросить пользовательские файлы к эталону (netrogat и др.)"
-    submenu_item 9 "Проверить целостность установки"
-    submenu_item 10 "Источник обновлений (зеркало или стандартный GitHub)"
-    if type z2r_quic_curl_detect >/dev/null 2>&1; then
-      if z2r_quic_curl_detect >/dev/null 2>&1; then
-        submenu_item 11 "h3-curl для QUIC-проверок (установить/удалить)" "[есть]"
-      else
-        submenu_item 11 "h3-curl для QUIC-проверок (установить/удалить)" "[нет]" 0
-      fi
+    if [ "${Z2R_TUI_MODE:-0}" = 1 ]; then
+      deploy_menu_header
+      tui_select 'Обновление zator и zapret2' "$(_deploy_update_menu_draw)" '' "$answer" '' '' '' '0 6' || TUI_ANSWER=0
+      answer=$TUI_ANSWER
     else
-      submenu_item 11 "h3-curl для QUIC-проверок (установить/удалить)"
+      clear -x
+      deploy_menu_header
+      _deploy_update_menu_draw
+      read -re -p "" answer || answer=""
     fi
-    submenu_item 0 "Назад в главное меню"
-    echo ""
-    read -re -p "" answer || answer=""
     case "$answer" in
       1)
         deploy_check_latest || true
@@ -1456,11 +1514,21 @@ deploy_update_menu() {
         ;;
       4)
         echo -e "${yellow}Релизы:${plain}"
-        if ! deploy_list_releases; then
-          pause_enter
-          continue
+        if [ "${Z2R_TUI_MODE:-0}" = 1 ]; then
+          if ! release_out="$(deploy_list_releases)"; then
+            printf '%s\n' "$release_out"
+            pause_enter
+            continue
+          fi
+          ui_menu_read "Номерные релизы zator" _deploy_release_pick_draw 0
+          rel_num=$MENU_ANSWER
+        else
+          if ! deploy_list_releases; then
+            pause_enter
+            continue
+          fi
+          read -re -p "Номер релиза (0 - отмена): " rel_num || rel_num=""
         fi
-        read -re -p "Номер релиза (0 - отмена): " rel_num || rel_num=""
         if [ "$rel_num" = "0" ] || ! ui_is_number_in_range "$rel_num" 1 99; then
           echo -e "${yellow}Отменено.${plain}"
           pause_enter
@@ -1493,8 +1561,8 @@ $i. $tar_file"
           pause_enter
           continue
         fi
-        echo -e "${yellow}Файлы:${plain}$found"
-        read -re -p "Номер файла (0 - отмена): " file_num || file_num=""
+        ui_menu_read "Локальные архивы zator" _deploy_local_zator_draw 0 "Номер файла (0 - отмена): "
+        file_num=$MENU_ANSWER
         if [ "$file_num" != "0" ] && ui_is_number_in_range "$file_num" 1 $((i - 1)); then
           eval "tar_file=\"\$DEPLOY_LOCAL_TAR_$file_num\""
           if deploy_from_tar "$tar_file"; then
@@ -1513,11 +1581,8 @@ $i. $tar_file"
         pause_enter
         ;;
       6)
-        echo -e "${yellow}Источник zapret2:${plain}"
-        echo -e "  ${Fcyan}1${plain} — скачать с GitHub (выбор версии)"
-        echo -e "  ${Fcyan}2${plain} — локальный архив из /tmp"
-        echo -e "  ${Fyellow}0${plain} — отмена"
-        read -re -p "" ans || ans=""
+        ui_menu_read "Источник zapret2" _deploy_zapret2_source_draw 0 "" '0'
+        ans=$MENU_ANSWER
         case "$ans" in
           1)
             echo -e "${yellow}Вы уверены, что хотите переустановить/обновить zapret2?${plain}"
@@ -1563,24 +1628,29 @@ $i. $tar_file"
   done
 }
 
+_deploy_sources_menu_draw() {
+  echo -e "${Fcyan}===== Источник обновлений =====${plain}"
+  if [ -n "$mirror" ]; then
+    echo -e "Сейчас: ${green}зеркало ${plain}${mirror}${yellow}"
+  else
+    echo -e "Сейчас: ${green}стандартный (GitHub)${plain}"
+  fi
+  echo -e "${yellow}Зеркало — ваш сервер с тем же лэйаутом релизов: <base>/latest/latest.json и <base>/<тег>/zator-<вариант>.tar.gz${plain}"
+  echo ""
+  submenu_item 1 "Указать зеркало (URL)"
+  submenu_item 2 "Сбросить на стандартный (GitHub)"
+  submenu_item 0 "Назад"
+  echo ""
+}
+
 deploy_sources_menu() {
   local answer url mirror
   while true; do
-    clear -x
-    echo -e "${Fcyan}===== Источник обновлений =====${plain}"
+    [ "${Z2R_TUI_MODE:-0}" = 1 ] || clear -x
     mirror="$(deploy_env_get "$(deploy_sources_file)" RELEASES_MIRROR)"
-    if [ -n "$mirror" ]; then
-      echo -e "Сейчас: ${green}зеркало ${plain}${mirror}${yellow}"
-    else
-      echo -e "Сейчас: ${green}стандартный (GitHub)${plain}"
-    fi
-    echo -e "${yellow}Зеркало — ваш сервер с тем же лэйаутом релизов: <base>/latest/latest.json и <base>/<тег>/zator-<вариант>.tar.gz${plain}"
-    echo ""
-    submenu_item 1 "Указать зеркало (URL)"
-    submenu_item 2 "Сбросить на стандартный (GitHub)"
-    submenu_item 0 "Назад"
-    echo ""
-    read -re -p "" answer || answer=""
+
+    ui_menu_read "Источник обновлений" _deploy_sources_menu_draw "${answer:-}" ""
+    answer=$MENU_ANSWER
     case "$answer" in
       1)
         read -re -p "Базовый URL зеркала (0 - отмена): " url || url=""
@@ -1619,19 +1689,23 @@ deploy_sources_menu() {
 }
 
 # Механизм перехода п.7: как обновлять конфиг/стратегии/lua/листы.
+_deploy_transition_menu_draw() {
+  echo -e "${Fcyan}===== Обновление конфига, стратегий, lua и листов =====${plain}"
+  echo -e "${yellow}Пользовательские файлы (netrogat.txt, TCP_Custom.txt, substrings-листы, custom_tls.bin) не перезаписываются молча.${plain}"
+  echo ""
+  submenu_item 1 "Применить установленный config.default (без скачивания)"
+  submenu_item 2 "Перекачать релиз и применить (обновит и листы, lua)"
+  submenu_item 3 "Полный сброс листов и config до эталона (прежнее поведение п.5)"
+  submenu_item 0 "Назад"
+  echo ""
+}
+
 deploy_transition_menu() {
   local answer
   while true; do
-    clear -x
-    echo -e "${Fcyan}===== Обновление конфига, стратегий, lua и листов =====${plain}"
-    echo -e "${yellow}Пользовательские файлы (netrogat.txt, TCP_Custom.txt, substrings-листы, custom_tls.bin) не перезаписываются молча.${plain}"
-    echo ""
-    submenu_item 1 "Применить установленный config.default (без скачивания)"
-    submenu_item 2 "Перекачать релиз и применить (обновит и листы, lua)"
-    submenu_item 3 "Полный сброс листов и config до эталона (прежнее поведение п.5)"
-    submenu_item 0 "Назад"
-    echo ""
-    read -re -p "" answer || answer=""
+    [ "${Z2R_TUI_MODE:-0}" = 1 ] || clear -x
+    ui_menu_read "Обновление конфига, стратегий, lua и листов" _deploy_transition_menu_draw "${answer:-}" ""
+    answer=$MENU_ANSWER
     case "$answer" in
       1)
         deploy_apply_installed_config || true

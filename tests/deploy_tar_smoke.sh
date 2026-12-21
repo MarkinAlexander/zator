@@ -129,14 +129,15 @@ for v in core webui full; do
 done
 grep -q '"release": "deploy-smoke-1010"' "$DIST/latest.json" || fail "latest.json без номера версии"
 grep -q '"unpackedSize"' "$DIST/latest.json" || fail "latest.json без unpackedSize"
-node -e '
+# относительный путь из $DIST: native node под MSYS не понимает /tmp/... bash-пути
+(cd "$DIST" && node -e '
   const m = require(process.argv[1]);
   if (m.schemaVersion !== 1) process.exit(1);
   for (const v of ["core", "webui", "full"]) {
     const a = m.assets[v];
     if (!a || !a.size || !a.sha256 || !a.unpackedSize) process.exit(1);
   }
-' "$DIST/latest.json" 2>/dev/null || fail "схема latest.json неполная"
+' ./latest.json) 2>/dev/null || fail "схема latest.json неполная"
 ok "сборщик: 3 варианта, latest.json, sha256"
 fi
 
@@ -436,10 +437,22 @@ PATH="$WORK/sniffer-bin:$PATH" ZATOR_ROOT="$SNIF_STANDALONE_ROOT" ZAPRET2_ROOT="
   bash "$REPO_DIR/lib/deploy.sh" from-tar "$DIST/zator-full.tar.gz" full googlevideo-fix-beta.smoke \
   >/dev/null 2>&1 || fail "standalone deploy failed"
 [ -x "$WORK/standalone-zapret2/init.d/sysv/custom.d/90-z2r-wssize-ramp.sh" ] || fail "standalone deploy did not restore SysV collector hook"
+# MSYS/NTFS: chmod возвращает 0, но бит исполнения не устанавливается —
+# свежескачанный артефакт не пройдёт [ -x ] в lib (на Linux-роутере проблема
+# отсутствует). На таких хостах артефакт не проверяется: сам деплой от этого
+# не ломается (install честно падает и только пишет предупреждение).
+exec_bit_ok=1
+_probe="$WORK/exec-bit-probe"; : > "$_probe" 2>/dev/null; chmod 755 "$_probe" 2>/dev/null
+[ -x "$_probe" ] || exec_bit_ok=0
+rm -f "$_probe"
 if [ -n "$sniffer_class" ]; then
-  [ -x "$SNIF_STANDALONE_ROOT/tools/bin/googlevideo-dns-sniffer" ] || fail "standalone deploy did not install platform sniffer"
-  cmp -s "$SNIFFER_FIXTURE" "$SNIF_STANDALONE_ROOT/tools/bin/googlevideo-dns-sniffer" || fail "standalone sniffer asset content mismatch"
-  ok "standalone tar deploy installs sniffer and SysV hook despite both init trees"
+  if [ "$exec_bit_ok" = 1 ]; then
+    [ -x "$SNIF_STANDALONE_ROOT/tools/bin/googlevideo-dns-sniffer" ] || fail "standalone deploy did not install platform sniffer"
+    cmp -s "$SNIFFER_FIXTURE" "$SNIF_STANDALONE_ROOT/tools/bin/googlevideo-dns-sniffer" || fail "standalone sniffer asset content mismatch"
+    ok "standalone tar deploy installs sniffer and SysV hook despite both init trees"
+  else
+    ok "standalone tar deploy restores SysV hook (sniffer: exec bit unsupported on this host)"
+  fi
 else
   ok "standalone tar deploy restores SysV hook (sniffer: unsupported host arch)"
 fi
@@ -800,6 +813,18 @@ grep -q 'OFFLINE_READY version=1.0.5.1-reasm-fix' "$OFFLINE_DIR/install.out" || 
 grep -q '^TRACKING="offline-1.0.5.1-reasm-fix"$' "$OFFLINE_DIR/optroot/zator/extra_strats/cache/deploy/version.env" || fail "офлайн: TRACKING не закреплён"
 grep -q '^AUTOUPDATE=off$' "$OFFLINE_DIR/optroot/z2r.conf" || fail "офлайн: AUTOUPDATE не выключен"
 [ -f "$OFFLINE_DIR/bin/z2r" ] || fail "офлайн: команда z2r не установлена"
+if [ -L "$OFFLINE_DIR/bin/z2r" ]; then
+  [ "$(readlink "$OFFLINE_DIR/bin/z2r")" = zator ] || fail "офлайн: z2r не указывает на zator"
+else
+  # ФС без симлинков (MSYS): z2r — исполняемая обёртка на соседний zator.
+  [ -x "$OFFLINE_DIR/bin/z2r" ] || fail "офлайн: z2r не исполняемая"
+fi
+cmp "$OFFLINE_DIR/bin/zator" "$REPO_DIR/zator" || fail "офлайн: установлен другой launcher"
+for offline_cmd in zator z2r; do
+  Z2R_INSTALL_DIR="$OFFLINE_DIR/optroot" Z2R_BIN_PATH="$OFFLINE_DIR/bin/z2r" Z2R_NO_EXEC=1 \
+    "$OFFLINE_DIR/bin/$offline_cmd" > "$OFFLINE_DIR/launch.out" 2>&1 || fail "офлайн: запуск $offline_cmd"
+  [ ! -s "$OFFLINE_DIR/launch.out" ] || fail "офлайн: $offline_cmd не прошёл через локальную ветку"
+done
 ok "офлайн-сборка: bundle, установка, пин версии, AUTOUPDATE=off"
 
 echo
