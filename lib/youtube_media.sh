@@ -557,7 +557,7 @@ z2r_media_check_manual() (
 # Z2R_MEDIA_VIDEO_BYTES=524288 Z2R_MEDIA_VERIFY_BYTES=1048576.
 z2r_media_check() {
     local strategy="${1:-}" item kind count middle row state reason
-    local rc code bytes tcp tls ttfb total speed plan_n plan_i
+    local rc code bytes tcp tls ttfb total speed plan_n plan_i audio_skip
     if [ "${Z2R_MEDIA_READY:-0}" != 1 ]; then
         printf 'UNKNOWN|resolver_unavailable|0|000|0|0|0|0|0|0\n'; return 0
     fi
@@ -571,10 +571,23 @@ z2r_media_check() {
         printf 'UNKNOWN|no_stream|0|000|0|0|0|0|0|0\n'; return 0
     fi
     plan_n=$#
+    # Отказ аудио-объекта на CDN — не вето на вердикт стратегии: это состояние
+    # объекта на узле, а не транспорта (живой кейс 12.22: медленный 503 только
+    # на аудио при зелёном видео того же хоста). Первый отказ помечаем маркером
+    # в кеше и продолжаем видео-ступенями; дальнейшие лестницы этого кеша
+    # аудио не зондируют вовсе (иначе таймауты × 2 TLS-версии × все стратегии).
+    audio_skip=0
+    if [ -f "$Z2R_MEDIA_DIR/audio_skip" ]; then
+        audio_skip=1
+        plan_n=$((plan_n - 1))
+    fi
     plan_i=0
     for item in "$@"; do
-        plan_i=$((plan_i + 1))
         kind=${item%%:*}; item=${item#*:}; count=${item%%:*}; middle=${item#*:}
+        if [ "$kind" = audio ] && [ "$audio_skip" = 1 ]; then
+            continue
+        fi
+        plan_i=$((plan_i + 1))
         row=$(z2r_media_probe "$Z2R_MEDIA_DIR" "$kind" "$count" "$middle" "${Z2R_SUPERSWEEP_ISOLATED:-0}") || row='UNKNOWN|probe_error|0|000|0|0|0|0|0|0'
         if [ -n "${Z2R_SUPERSWEEP_DIR:-}" ]; then
             printf '%s\t%s\t%s\t%s\t%s\n' "$strategy" "$kind" "$middle" "$row" "${Z2R_MEDIA_TLS_VERSION:-auto}" >> "$Z2R_SUPERSWEEP_DIR/media.tsv"
@@ -582,7 +595,15 @@ z2r_media_check() {
         IFS='|' read -r state reason rc code bytes tcp tls ttfb total speed <<EOF
 $row
 EOF
-        [ "$state" = OK ] || break
+        if [ "$state" != OK ]; then
+            if [ "$kind" = audio ] && [ -f "$Z2R_MEDIA_DIR/video.params" ]; then
+                audio_skip=1
+                : > "$Z2R_MEDIA_DIR/audio_skip" 2>/dev/null || :
+                printf '%bGooglevideo: аудио недоступно на CDN (%s), вердикт по видео-ступеням.%b\n' "${yellow:-}" "$reason" "${plain:-}" >&2
+                continue
+            fi
+            break
+        fi
     done
     # Срез именно ПОСЛЕДНЕЙ (verify) ступени при начавшихся байтах: базовые
     # куски прошли, транспорт жив — канальный лимит размера одного ответа,
