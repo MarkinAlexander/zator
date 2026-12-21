@@ -138,17 +138,9 @@ orch_profile_try() {
 }
 
 # Общий пошаговый цикл; GV-контекст добавляет только один кеш на всю серию.
+# Без программной паузы: каждое переключение и так ждёт ответа человека
+# («1 - сохранить, 0 - отмена, Enter - далее»), пауза нужна только автопрогону.
 _orch_profile_manual_sweep() {
-    # Частые переключения стратегий триггерят ТСПУ: пауза между шагами
-    # выбирается один раз на серию (0 — переключаться без паузы).
-    local manual_pause=3 pans=""
-    read -re -p "Пауза между стратегиями, сек (Enter - 3, 0 - без паузы): " pans || pans=""
-    case "$pans" in
-        0) manual_pause=0 ;;
-        ''|*[!0-9]*) manual_pause=3 ;;
-        *) manual_pause="$pans" ;;
-    esac
-
     for p in $proto_list; do
         prev_map["$p"]="$(orch_locked_state_get "$profile" "$p")"
         [ "$current_state" = "0" ] && prev_map["$p"]="0"
@@ -213,9 +205,6 @@ _orch_profile_manual_sweep() {
             return
         elif [ "$answer" = "0" ]; then
             break
-        fi
-        if [ "$manual_pause" -gt 0 ]; then
-            sleep "$manual_pause" || true
         fi
     done
 
