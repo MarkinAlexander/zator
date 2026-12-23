@@ -104,6 +104,27 @@ local function random_positions(data_len, k, lo, hi)
 	return pos
 end
 
+-- Взаимная гарантия геометрических мутаторов (живой дамп 12.23, Keenetic):
+-- два примитива, режущих реальный поток (randfake split_rand / randstream
+-- cuts+seqovl / hostshuffler chunks), на одном соединении дают конфликт
+-- ретрансмиссий same-seq (на одной позиции пакеты разной длины и содержимого)
+-- — ТСПУ инжектирует forged-RST (ttl-127, win=0) и рвёт сессию. Кто первым
+-- встал на соединение — тот и мутирует геометрию; остальные молча пропускают.
+-- claim живёт в track.lua_state (таблица одна на соединение у всех инстансов,
+-- как cutoff_shim в zapret-lib); отсутствие track (старый билд) — не мешаем.
+local function geom_claim(desync, who)
+	local track = desync.track
+	if not track or not track.lua_state then return true end
+	local st = track.lua_state
+	if not st.z2r_geom_mut then
+		st.z2r_geom_mut = who
+		return true
+	end
+	if st.z2r_geom_mut == who then return true end
+	DLOG("rand-desync: geometry claimed by '"..tostring(st.z2r_geom_mut).."', '"..tostring(who).."' skipped for this connection")
+	return false
+end
+
 -- добавить к валидному ClientHello РЕАЛЬНЫЙ TLS-padding (расширение 21)
 -- случайной длины: запись остаётся полностью корректной и парсable до конца.
 local function ch_add_padding(ch, pad)
@@ -243,6 +264,7 @@ function randfake(ctx, desync)
 	if not replay_first(desync) then
 		DLOG("randfake: not acting on further replay pieces")
 	else
+		if not geom_claim(desync, "randfake") then return end
 		local base = blob(desync, desync.arg.blob)
 		if base and #base > 64 and string.byte(base, 1) == 0x16 then
 			local snis = desync.arg.snis and split_csv(desync.arg.snis) or nil
@@ -408,6 +430,7 @@ function hostshuffler(ctx, desync)
 		DLOG("hostshuffler: not acting on further replay pieces")
 		return
 	end
+	if not geom_claim(desync, "hostshuffler") then return end
 
 	local real = desync.reasm_data or desync.dis.payload
 	if not real or #real < 20 then return end
@@ -557,6 +580,7 @@ function randstream(ctx, desync)
 		DLOG("randstream: not acting on further replay pieces")
 		return
 	end
+	if not geom_claim(desync, "randstream") then return end
 
 	local real = desync.reasm_data or desync.dis.payload
 	if not real or #real < 40 then return end
